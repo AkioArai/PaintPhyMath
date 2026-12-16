@@ -76,6 +76,7 @@ abstract class El {
             "plot" -> PlotEl()
             "stamp" -> StampEl()
             "link" -> LinkEl()
+            "string" -> StringEl()
             "table" -> TableEl()
             "image" -> ImageEl()
             else -> null

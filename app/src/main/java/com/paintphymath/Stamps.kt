@@ -18,14 +18,35 @@ class StampEl() : El() {
     /** градусы */
     var rot = 0f
     var label = ""
+    /** Надпись внутри тела (m₁, m₂ …); пусто — «m». */
+    var inner = ""
 
     init { width = 2.4f }
+
+    /** Колесо блока в мировых координатах: cx, cy, r — для нити. */
+    fun wheelWorld(): FloatArray? {
+        val w0 = Stamps.wheel(kind, w, h) ?: return null
+        val a = Math.toRadians(rot.toDouble())
+        val c = cos(a).toFloat(); val s = sin(a).toFloat()
+        return floatArrayOf(cx + w0[0] * c - w0[1] * s, cy + w0[0] * s + w0[1] * c, w0[2])
+    }
+
+    override fun snapPoints(ctx: DrawCtx): List<android.graphics.PointF> {
+        val out = ArrayList<android.graphics.PointF>()
+        val a = Math.toRadians(rot.toDouble())
+        val c = cos(a).toFloat(); val s = sin(a).toFloat()
+        fun add(x: Float, y: Float) = out.add(android.graphics.PointF(cx + x * c - y * s, cy + x * s + y * c))
+        add(0f, 0f)
+        if (kind !in Stamps.SURFACES) { add(-w / 2, 0f); add(w / 2, 0f); add(0f, -h / 2); add(0f, h / 2) }
+        Stamps.wheel(kind, w, h)?.let { add(it[0], it[1]); add(it[0] - it[2], it[1]); add(it[0] + it[2], it[1]); add(it[0], it[1] - it[2]) }
+        return out
+    }
 
     override fun draw(g: Gfx, ctx: DrawCtx) {
         g.save()
         g.translate(cx, cy)
         if (rot != 0f) g.rotate(rot, 0f, 0f)
-        Stamps.draw(kind, g, w, h, color, width, ctx.paperColor)
+        Stamps.draw(kind, g, w, h, color, width, ctx.paperColor, inner)
         g.restore()
         if (label.isNotBlank()) {
             val sz = labelSize(label, 16f + width)
@@ -54,7 +75,7 @@ class StampEl() : El() {
     }
 
     override fun write(o: JSONObject) {
-        o.put("k", kind); o.put("r", farr(floatArrayOf(cx, cy, w, h, rot))); o.put("lb", label)
+        o.put("k", kind); o.put("r", farr(floatArrayOf(cx, cy, w, h, rot))); o.put("lb", label); if (inner.isNotEmpty()) o.put("in", inner)
     }
 
     override fun read(o: JSONObject) {
@@ -62,6 +83,7 @@ class StampEl() : El() {
         val r = rfarr(o.optJSONArray("r"))
         if (r.size >= 5) { cx = r[0]; cy = r[1]; w = r[2]; h = r[3]; rot = r[4] }
         label = o.optString("lb")
+        inner = o.optString("in", "")
     }
 }
 
@@ -70,15 +92,24 @@ object Stamps {
     data class Def(val kind: String, val title: String, val cat: String, val w: Float, val h: Float)
 
     val ALL = listOf(
-        Def("block", "Брусок", "Механика", 110f, 70f),
+        Def("ground", "Пол / опора", "Опоры и блоки", 240f, 24f),
+        Def("ceiling", "Потолок", "Опоры и блоки", 240f, 24f),
+        Def("wall", "Стенка слева", "Опоры и блоки", 24f, 200f),
+        Def("wall_r", "Стенка справа", "Опоры и блоки", 24f, 200f),
+        Def("table", "Край стола", "Опоры и блоки", 220f, 120f),
+        Def("pulley", "Блок на потолке", "Опоры и блоки", 80f, 110f),
+        Def("pulley_t", "Блок на краю стола", "Опоры и блоки", 230f, 130f),
+        Def("pulley_free", "Подвижный блок", "Опоры и блоки", 70f, 100f),
+        Def("support", "Опора-призма", "Опоры и блоки", 60f, 56f),
+        Def("hinge", "Шарнир", "Опоры и блоки", 56f, 56f),
+        Def("block", "Брусок", "Тела", 110f, 70f),
+        Def("weight", "Груз на крючке", "Тела", 56f, 80f),
+        Def("ball", "Шар / тело", "Тела", 70f, 70f),
+        Def("cart", "Тележка", "Тела", 150f, 80f),
+        Def("rod", "Стержень / рычаг", "Тела", 260f, 14f),
         Def("incline", "Наклонная плоскость", "Механика", 220f, 120f),
         Def("spring", "Пружина", "Механика", 180f, 44f),
-        Def("pulley", "Блок", "Механика", 90f, 150f),
         Def("pendulum", "Маятник", "Механика", 140f, 190f),
-        Def("cart", "Тележка", "Механика", 150f, 80f),
-        Def("ground", "Опора / пол", "Механика", 220f, 26f),
-        Def("wall", "Стена", "Механика", 26f, 200f),
-        Def("ball", "Шар / тело", "Механика", 70f, 70f),
         Def("forces", "Силы на тело", "Механика", 200f, 200f),
         Def("resistor", "Резистор", "Электричество", 120f, 36f),
         Def("capacitor", "Конденсатор", "Электричество", 70f, 80f),
@@ -106,22 +137,44 @@ object Stamps {
 
     fun def(kind: String) = ALL.firstOrNull { it.kind == kind } ?: ALL[0]
 
-    fun draw(kind: String, g: Gfx, w: Float, h: Float, c: Int, lw: Float, paper: Int) {
+    /** Опоры: нить к ним крепится перпендикулярно. */
+    val SURFACES = setOf("ground", "ceiling", "wall", "wall_r", "table")
+    /** Тела, которым автоматически даются имена m₁, m₂, … */
+    val MASSES = setOf("block", "weight", "ball", "cart")
+
+    private fun pulleyR(w: Float, h: Float) = min(w * 0.42f, h * 0.36f)
+
+    /** Колесо блока в локальных координатах (cx, cy, r). */
+    fun wheel(kind: String, w: Float, h: Float): FloatArray? = when (kind) {
+        "pulley" -> { val rr = pulleyR(w, h); floatArrayOf(0f, h / 2 - rr - 2f, rr) }
+        "pulley_free" -> { val rr = min(w * 0.42f, h * 0.3f); floatArrayOf(0f, -h / 2 + rr + 2f, rr) }
+        "pulley_t" -> { val rr = min(w, h) * 0.17f; val xc = w / 2 - rr * 2.6f; val yc = -h / 2 + rr * 2.6f; floatArrayOf(xc + rr * 1.3f, yc - rr * 0.6f, rr) }
+        else -> null
+    }
+
+    fun draw(kind: String, g: Gfx, w: Float, h: Float, c: Int, lw: Float, paper: Int, inner: String = "") {
+        val mName = inner.ifBlank { "m" }
         val l = -w / 2; val t = -h / 2; val r = w / 2; val b = h / 2
         val thin = max(1f, lw * 0.55f)
         val dashC = El.withAlpha(c, 0.7f)
         fun line(x1: Float, y1: Float, x2: Float, y2: Float, ww: Float = lw, dash: Float = 0f) = g.line(x1, y1, x2, y2, c, ww, dash)
-        fun hatch(x1: Float, y1: Float, x2: Float, y2: Float, below: Boolean) {
-            line(x1, y1, x2, y2)
+        /** Опорная линия со штриховкой; (sx, sy) — сторона штриховки (единичный вектор). */
+        fun surf(x1: Float, y1: Float, x2: Float, y2: Float, sx: Float, sy: Float) {
+            g.line(x1, y1, x2, y2, c, lw * 1.25f)
             val len = Geo.dist(x1, y1, x2, y2)
-            val n = max(2, (len / 14).toInt())
-            val dx = (x2 - x1) / n; val dy = (y2 - y1) / n
-            val nx = -(y2 - y1) / len * 12 * (if (below) -1 else 1)
-            val ny = (x2 - x1) / len * 12 * (if (below) -1 else 1)
-            for (i in 0..n) {
-                val px = x1 + dx * i; val py = y1 + dy * i
-                line(px, py, px + nx - dx * 0.6f, py + ny - dy * 0.6f, thin)
+            if (len < 1f) return
+            val ux = (x2 - x1) / len; val uy = (y2 - y1) / len
+            val step = 11f
+            val n = (len / step).toInt()
+            for (i in 1..n) {
+                val px = x1 + ux * i * step; val py = y1 + uy * i * step
+                g.line(px, py, px + sx * 10f - ux * 8f, py + sy * 10f - uy * 8f, c, thin)
             }
+        }
+        fun wheelAt(x: Float, y: Float, rr: Float) {
+            g.circle(x, y, rr, c, lw, El.withAlpha(paper, 1f))
+            g.circle(x, y, rr * 0.28f, c, thin)
+            g.circle(x, y, 2.6f, 0, 0f, c)
         }
         fun txt(s: String, x: Float, y: Float, size: Float) = El.label(g, s, x, y, size, c)
         fun circle(x: Float, y: Float, rr: Float, fill: Int = 0) = g.circle(x, y, rr, c, lw, fill)
@@ -130,16 +183,59 @@ object Stamps {
             "block" -> {
                 val p = GPath(); El.roundRect(p, RectF(l, t, r, b), 4f)
                 g.path(p, c, lw, El.withAlpha(c, 0.08f))
-                txt("m", 0f, 0f, min(w, h) * 0.38f)
+                txt(mName, 0f, 0f, min(w, h) * 0.36f)
             }
             "ball" -> {
                 circle(0f, 0f, min(w, h) / 2, El.withAlpha(c, 0.1f))
-                txt("m", 0f, 0f, min(w, h) * 0.38f)
+                txt(mName, 0f, 0f, min(w, h) * 0.34f)
+            }
+            "weight" -> {
+                g.circle(0f, t + 7f, 6f, c, thin)
+                val p = GPath(); p.moveTo(-w * 0.32f, t + 14f); p.lineTo(w * 0.32f, t + 14f); p.lineTo(r, b); p.lineTo(l, b); p.close()
+                g.path(p, c, lw, El.withAlpha(c, 0.1f))
+                txt(mName, 0f, (t + 14f + b) / 2 + 2f, min(w, h) * 0.34f)
+            }
+            "rod" -> {
+                val p = GPath(); El.roundRect(p, RectF(l, t, r, b), h / 2)
+                g.path(p, c, lw, El.withAlpha(c, 0.12f))
+            }
+            "ceiling" -> surf(l, b - 2f, r, b - 2f, 0f, -1f)
+            "wall_r" -> surf(l + 2f, b, l + 2f, t, 1f, 0f)
+            "table" -> {
+                val top = t + 2f; val edge = r - 2f
+                surf(l, top, edge, top, 0f, 1f)
+                surf(edge, top, edge, b, -1f, 0f)
+            }
+            "support" -> {
+                val p = GPath(); p.moveTo(0f, t); p.lineTo(r * 0.8f, b - 10f); p.lineTo(l * 0.8f, b - 10f); p.close()
+                g.path(p, c, lw, El.withAlpha(c, 0.08f))
+                surf(l, b - 10f, r, b - 10f, 0f, 1f)
+            }
+            "hinge" -> {
+                val p = GPath(); p.moveTo(0f, t + 9f); p.lineTo(r * 0.75f, b - 10f); p.lineTo(l * 0.75f, b - 10f); p.close()
+                g.path(p, c, lw)
+                g.circle(0f, t + 9f, 7f, c, lw, El.withAlpha(paper, 1f))
+                surf(l, b - 10f, r, b - 10f, 0f, 1f)
+            }
+            "pulley_free" -> {
+                val wh = wheel(kind, w, h)!!
+                line(0f, wh[1], 0f, b - 12f, lw)
+                g.circle(0f, b - 6f, 6f, c, thin)
+                wheelAt(wh[0], wh[1], wh[2])
+            }
+            "pulley_t" -> {
+                val wh = wheel(kind, w, h)!!
+                val rr = wh[2]
+                val xc = r - rr * 2.6f; val yc = t + rr * 2.6f
+                surf(l, yc, xc, yc, 0f, 1f)
+                surf(xc, yc, xc, b, -1f, 0f)
+                line(xc, yc, wh[0], wh[1], lw * 1.2f)
+                wheelAt(wh[0], wh[1], rr)
             }
             "incline" -> {
                 val p = GPath(); p.moveTo(l, b); p.lineTo(r, b); p.lineTo(l, t); p.close()
                 g.path(p, c, lw, El.withAlpha(c, 0.06f))
-                hatch(l - 10, b, r + 10, b, true)
+                surf(l - 10, b, r + 10, b, 0f, 1f)
                 val ang = Math.atan2(h.toDouble(), w.toDouble())
                 val p2 = GPath(); p2.addArc(r, b, 36f, 36f, 0f, PI, PI + ang, true)
                 g.path(p2, c, thin)
@@ -158,17 +254,15 @@ object Stamps {
                 g.path(p, c, lw)
             }
             "pulley" -> {
-                val rr = min(w / 2, h / 3.2f)
-                hatch(-rr * 0.9f, t, rr * 0.9f, t, false)
-                line(0f, t, 0f, t + h * 0.18f, thin)
-                val cyp = t + h * 0.18f + rr
-                circle(0f, cyp, rr)
-                g.circle(0f, cyp, 3f, 0, 0f, c)
-                line(-rr, cyp, -rr, b, lw)
-                line(rr, cyp, rr, b - h * 0.2f, lw)
+                val wh = wheel(kind, w, h)!!
+                val top = t + 12f
+                surf(l, top, r, top, 0f, -1f)
+                line(-wh[2] * 0.5f, top, 0f, wh[1], lw)
+                line(wh[2] * 0.5f, top, 0f, wh[1], lw)
+                wheelAt(wh[0], wh[1], wh[2])
             }
             "pendulum" -> {
-                hatch(l, t, r, t, false)
+                surf(l, t, r, t, 0f, -1f)
                 val ang = 0.45f
                 val len = h * 0.78f
                 val bx = len * sin(ang); val by = t + len * cos(ang)
@@ -187,8 +281,8 @@ object Stamps {
                 circle(l + w * 0.22f, b - wr, wr, paper or 0xFF000000.toInt())
                 circle(r - w * 0.22f, b - wr, wr, paper or 0xFF000000.toInt())
             }
-            "ground" -> hatch(l, t, r, t, true)
-            "wall" -> hatch(r, t, r, b, true)
+            "ground" -> surf(l, t + 2f, r, t + 2f, 0f, 1f)
+            "wall" -> surf(r - 2f, t, r - 2f, b, -1f, 0f)
             "forces" -> {
                 val s = min(w, h)
                 val p = GPath(); El.roundRect(p, RectF(-s * 0.18f, -s * 0.14f, s * 0.18f, s * 0.14f), 3f)
@@ -281,7 +375,7 @@ object Stamps {
                 g.circle(-w * 1.6f, 0f, 3f, 0, 0f, c); g.circle(w * 1.6f, 0f, 3f, 0, 0f, c)
                 txt("F", -w * 1.6f, 14f, 14f); txt("F", w * 1.6f, 14f, 14f)
             }
-            "mirror" -> hatch(0f, t, 0f, b, false)
+            "mirror" -> surf(0f, b, 0f, t, 1f, 0f)
             "prism" -> {
                 val p = GPath(); p.moveTo(0f, t); p.lineTo(r, b); p.lineTo(l, b); p.close()
                 g.path(p, c, lw, El.withAlpha(0xFF60A5FA.toInt(), 0.18f))

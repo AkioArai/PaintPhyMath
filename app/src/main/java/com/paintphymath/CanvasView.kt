@@ -42,7 +42,8 @@ enum class Tool(val icon: String, val title: String) {
     ANGLE("angle", "Угол"),
     AXES("axes", "Оси координат"),
     LINK("link", "Связь / зависимость"),
-    STAMP("stamp", "Шаблоны физики и геометрии"),
+    STAMP("stamp", "Тела, опоры, блоки, схемы"),
+    STRING("string", "Нить: коснитесь тел по очереди"),
     LASER("laser", "Лазерная указка"),
     HAND("hand", "Перемещение"),
 }
@@ -152,7 +153,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         else -> 2.5f
     }
 
-    /** 0 отрезок, 1 стрелка, 2 вектор, 3 пунктир, 4 прямая, 5 двусторонняя стрелка */
+    /** 0 отрезок, 1 стрелка, 2 вектор, 3 пунктир, 4 прямая, 5 двусторонняя стрелка, 6 сила (стрелка с именем F₁, F₂…) */
     var lineMode = 0
     /** 0 центр+радиус, 1 по диаметру, 2 эллипс, 3 по трём точкам */
     var circleMode = 0
@@ -166,6 +167,9 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     var selectMode = 0
     var linkStyle = 0
     var stampKind = "block"
+    /** Звенья нити, которую сейчас тянем. */
+    val stringChain = ArrayList<Long>()
+    var stringTension = ""
 
     var rulerVisible = false
         set(v) { field = v; if (v && rcx == 0f) { rcx = width / 2f; rcy = height / 2f; rAng = -0.35f }; invalidate(); host?.onStateChanged() }
@@ -214,6 +218,27 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private var navigating = false
 
     fun invalidateCache() { cacheValid = false; invalidate() }
+
+    // «призрак» — элемент, который сейчас редактируется в панели формул и рисуется вживую
+    private var ghost: El? = null
+    private var ghostHide: Long? = null
+    private val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xFF4F46E5.toInt(); strokeWidth = 1.5f
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(8f, 6f), 0f)
+    }
+    fun setGhost(e: El, hide: Long?) { ghost = e; ghostHide = hide; invalidateCache() }
+    fun clearGhost() { ghost = null; ghostHide = null; invalidateCache() }
+    /** Сдвигает вид, чтобы точка (x, y) оказалась в верхней трети экрана — над панелью и клавиатурой. */
+    fun ensureVisible(x: Float, y: Float) {
+        if (width == 0) return
+        val sx0 = tx + x * scale; val sy0 = ty + y * scale
+        val okX = sx0 > width * 0.08f && sx0 < width * 0.7f
+        val okY = sy0 > height * 0.1f && sy0 < height * 0.38f
+        if (okX && okY) return
+        if (!okX) tx = width * 0.2f - x * scale
+        if (!okY) ty = height * 0.22f - y * scale
+        saveView(); invalidateCache()
+    }
 
     // живой штрих рисуется инкрементально: каждый новый сегмент — один вызов drawLine
     private var liveBmp: Bitmap? = null
@@ -294,7 +319,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         vr.inset(-20f / scale, -20f / scale)
         val ctx = dctx
         return doc.els.filter { e ->
-            if (e.id in liveIds) false
+            if (e.id in liveIds || e.id == ghostHide) false
             else {
                 val b = try { e.bounds(ctx) } catch (t: Throwable) { RectF() }
                 RectF.intersects(b, vr) || (b.width() == 0f && b.height() == 0f)
@@ -494,6 +519,13 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     private fun drawWorldOverlays(canvas: Canvas) {
         val d = resources.displayMetrics.density
+        ghost?.let { gh ->
+            canvas.save(); canvas.translate(tx, ty); canvas.scale(scale, scale)
+            try { gh.draw(CanvasGfx(canvas, scale), dctx) } catch (t: Throwable) {}
+            canvas.restore()
+            val b = try { gh.bounds(dctx) } catch (t: Throwable) { null }
+            if (b != null) canvas.drawRoundRect(sx(b.left) - 8f, sy(b.top) - 6f, sx(b.right) + 8f, sy(b.bottom) + 6f, 10f, 10f, ghostPaint)
+        }
         // выделение
         val sb = selBounds()
         if (sb != null) {
@@ -513,6 +545,14 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             canvas.drawLine(rx, r.top, rx, ry, uiStroke)
             uiFill.color = accent; canvas.drawCircle(rx, ry, hr + 2, uiFill)
             Icons.draw(canvas, "rotate", rx, ry, hr * 1.7f, Color.WHITE)
+        }
+        // ручки вершин
+        handleTarget()?.let { e ->
+            val hs = editHandles(e)
+            for (h in hs) {
+                uiFill.color = Color.WHITE; canvas.drawCircle(sx(h.x), sy(h.y), 7.5f * d, uiFill)
+                uiStroke.color = accent; uiStroke.strokeWidth = 2.2f * d; canvas.drawCircle(sx(h.x), sy(h.y), 7.5f * d, uiStroke)
+            }
         }
         // лассо
         if (lasso.size > 1) {
@@ -1082,6 +1122,22 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         return PointF(x, y)
     }
 
+    /** Привязка, не цепляющаяся за точки самого перетаскиваемого объекта. */
+    private fun snapExcept(x: Float, y: Float, self: El): PointF {
+        snapMark = null
+        val tol = 16f / scale
+        if (prefs.snapObjects) {
+            var best: PointF? = null; var bd = tol
+            val ctx = dctx
+            for (e in doc.els) {
+                if (e === self || e is StrokeEl) continue
+                for (p in e.snapPoints(ctx)) { val dd = Geo.dist(x, y, p.x, p.y); if (dd < bd) { bd = dd; best = p } }
+            }
+            if (best != null) { snapMark = best; return PointF(best.x, best.y) }
+        }
+        return snap(x, y, false)
+    }
+
     private fun snapAngle(ax: Float, ay: Float, bx: Float, by: Float): PointF {
         val len = Geo.dist(ax, ay, bx, by)
         if (len < 1f) return PointF(bx, by)
@@ -1145,6 +1201,12 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         return "\\vec{v}"
     }
 
+    private fun nextForceName(): String {
+        val used = doc.els.filterIsInstance<LineEl>().map { it.label }.toSet()
+        for (k in 1..60) if ("\\vec{F}_$k" !in used) return "\\vec{F}_$k"
+        return "\\vec{F}"
+    }
+
     private fun nextAngleName(): String {
         val used = doc.els.filterIsInstance<AngleEl>().map { it.label }.toSet()
         for (c in listOf("α", "β", "γ", "δ", "φ", "ψ", "θ", "ω")) if (c !in used) return c
@@ -1158,6 +1220,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         preview = null; curStroke = null; hud = null; snapMark = null; recognized = null
         lasso.clear(); selOp = 0; linkFrom = null
         if (activeTool != Tool.SHAPE && activeTool != Tool.ANGLE && activeTool != Tool.CIRCLE) taps.clear()
+        if (activeTool != Tool.STRING) stringChain.clear()
         opTx?.commit(); opTx = null
         if (liveIds.isNotEmpty()) { liveIds.clear(); invalidateCache() }
         invalidate()
@@ -1209,7 +1272,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 preview = CircleEl().also { it.cx = s.x; it.cy = s.y; it.rx = 0.1f; it.ry = 0.1f; it.color = colorOf(t); it.width = widthOf(t); it.showCenter = circleMode == 0 }
             }
             Tool.SHAPE -> {
-                if (shapeMode == 6) return
+                if (shapeMode == SHAPE_POLY) return
                 val s = snap(x, y); dragStart.set(s.x, s.y)
             }
             Tool.AXES, Tool.STAMP -> {
@@ -1288,7 +1351,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 }
             }
             Tool.SHAPE -> {
-                if (shapeMode == 6) return
+                if (shapeMode == SHAPE_POLY) return
                 val e = snap(x, y)
                 preview = makeShape(dragStart.x, dragStart.y, e.x, e.y, false)
                 hud = "${lenText(abs(e.x - dragStart.x), dragStart.x, dragStart.y, e.x, e.y)} × ${lenText(abs(e.y - dragStart.y), dragStart.x, dragStart.y, e.x, e.y)}"
@@ -1339,6 +1402,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 if (l != null && Geo.dist(l.x1, l.y1, l.x2, l.y2) * scale > 6f) {
                     val (u, n) = unitAt(l.x1, l.y1, l.x2, l.y2)
                     l.unit = u; l.unitName = n
+                    if (lineMode == 6) { l.label = nextForceName(); l.showLen = false }
                     if (lineMode == 2 && prefs.autoName) {
                         l.label = nextVectorName()
                         val ax = doc.axesAt(l.x1, l.y1)
@@ -1362,7 +1426,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 }
             }
             Tool.SHAPE -> {
-                if (shapeMode == 6) { polygonTap(x, y); return }
+                if (shapeMode == SHAPE_POLY) { polygonTap(x, y); return }
                 val e = snap(x, y)
                 preview = null
                 if (Geo.dist(dragStart.x, dragStart.y, e.x, e.y) * scale > 8f) {
@@ -1388,6 +1452,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 doc.add(pe); contentChanged()
             }
             Tool.ANGLE -> angleTap(x, y)
+            Tool.STRING -> stringTap(x, y)
             Tool.AXES -> {
                 val a = makeAxes(dragStart.x, dragStart.y, dragCur.x, dragCur.y)
                 preview = null
@@ -1397,6 +1462,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             Tool.STAMP -> {
                 val s = makeStamp(dragStart.x, dragStart.y, dragCur.x, dragCur.y)
                 preview = null
+                if (prefs.autoName && s.kind in Stamps.MASSES) s.inner = nextMassName()
                 doc.add(s); contentChanged()
             }
             Tool.LINK -> {
@@ -1423,7 +1489,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private fun makeLine(x1: Float, y1: Float, x2: Float, y2: Float) = LineEl().also {
         it.x1 = x1; it.y1 = y1; it.x2 = x2; it.y2 = y2
         it.color = colorOf(Tool.LINE); it.width = widthOf(Tool.LINE)
-        it.arrowEnd = lineMode == 1 || lineMode == 2 || lineMode == 5
+        it.arrowEnd = lineMode == 1 || lineMode == 2 || lineMode == 5 || lineMode == 6
         it.arrowStart = lineMode == 5
         it.dash = lineMode == 3
         it.infinite = lineMode == 4
@@ -1434,24 +1500,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val p = PolyEl()
         p.color = colorOf(Tool.SHAPE); p.width = widthOf(Tool.SHAPE)
         if (shapeFill) p.fill = El.withAlpha(p.color, 0.15f)
-        var bx = x2; var by = y2
-        if (shapeMode == 1) {
-            val s = max(abs(x2 - x1), abs(y2 - y1))
-            bx = x1 + s * (if (x2 >= x1) 1 else -1); by = y1 + s * (if (y2 >= y1) 1 else -1)
-        }
-        val l = min(x1, bx); val r = max(x1, bx); val t = min(y1, by); val b = max(y1, by)
-        p.pts = when (shapeMode) {
-            0, 1 -> floatArrayOf(l, t, r, t, r, b, l, b)
-            2 -> floatArrayOf((l + r) / 2, t, r, b, l, b)
-            3 -> floatArrayOf(l, t, r, b, l, b)
-            4 -> { val k = (r - l) * 0.25f; floatArrayOf(l + k, t, r, t, r - k, b, l, b) }
-            5 -> { val k = (r - l) * 0.22f; floatArrayOf(l + k, t, r - k, t, r, b, l, b) }
-            7 -> {
-                val cx = (l + r) / 2; val cy = (t + b) / 2; val rr = min(r - l, b - t) / 2
-                FloatArray(12) { i -> val a = (i / 2) * PI / 3 - PI / 2; if (i % 2 == 0) cx + (rr * cos(a)).toFloat() else cy + (rr * sin(a)).toFloat() }
-            }
-            else -> floatArrayOf(l, t, r, t, r, b, l, b)
-        }
+        p.pts = shapePts(shapeMode, x1, y1, x2, y2)
         if (final && prefs.autoName) p.names = nextNames(p.count)
         return p
     }
@@ -1560,72 +1609,106 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         return s
     }
 
+    // ------------------------------------------------------------------ нить и готовые физические схемы
+
+    private fun stringTap(x: Float, y: Float) {
+        val hit = hitTop(x, y, 16f / scale) { it !is LinkEl && it !is StringEl && it !is AxesEl && it !is PlotEl && it !is StrokeEl && it !is TextEl }
+        if (hit == null) {
+            when {
+                stringChain.size >= 2 -> finishString()
+                stringChain.isEmpty() -> host?.toast("Коснитесь первого тела: бруска, груза, блока или опоры")
+                else -> host?.toast("Коснитесь следующего тела (блок, брусок, потолок…)")
+            }
+            return
+        }
+        if (stringChain.isNotEmpty() && stringChain.last() == hit.id) { if (stringChain.size >= 2) finishString(); return }
+        stringChain.add(hit.id)
+        preview = if (stringChain.size >= 2) StringEl().also { it.ids = stringChain.toLongArray(); it.tension = stringTension } else null
+        hud = if (stringChain.size == 1) "Нить: коснитесь следующего тела" else "Нить: ${stringChain.size} тела · ещё тело или пустое место — готово"
+        hudX = sx(x); hudY = sy(y)
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        host?.onStateChanged()
+        invalidate()
+    }
+
+    fun finishString() {
+        if (stringChain.size >= 2) {
+            val st = StringEl().also { it.ids = stringChain.toLongArray(); it.tension = stringTension }
+            doc.add(st); contentChanged()
+        }
+        stringChain.clear(); preview = null; hud = null
+        host?.onStateChanged()
+        invalidate()
+    }
+
+    fun nextMassName(): String {
+        val used = doc.els.filterIsInstance<StampEl>().map { it.inner }.toSet()
+        for (k in 1..99) if ("m_$k" !in used) return "m_$k"
+        return "m"
+    }
+
+    private fun stamp(kind: String, x: Float, y: Float): StampEl {
+        val d = Stamps.def(kind)
+        return StampEl().also {
+            it.kind = kind; it.cx = x; it.cy = y; it.w = d.w; it.h = d.h
+            it.color = colorOf(Tool.STAMP); it.width = widthOf(Tool.STAMP)
+            if (kind in Stamps.MASSES) it.inner = nextMassName()
+        }
+    }
+
+    /** Готовые схемы: 0 — машина Атвуда, 1 — брусок на столе и груз через блок, 2 — два бруска на нити, 3 — груз на нити под потолком. */
+    fun insertScheme(kind: Int) {
+        val c = centerWorld()
+        val els = ArrayList<El>()
+        fun add(e: StampEl): StampEl { els.add(e); doc.els.add(e); return e }
+        val tension = "T"
+        when (kind) {
+            0 -> {
+                val p = add(stamp("pulley", c.x, c.y - 150f))
+                val w = p.wheelWorld()!!
+                val m1 = add(stamp("weight", w[0] - w[2], c.y + 40f))
+                val m2 = add(stamp("weight", w[0] + w[2], c.y - 10f))
+                els.add(StringEl().also { it.ids = longArrayOf(m1.id, p.id, m2.id); it.tension = tension })
+            }
+            1 -> {
+                val p = add(stamp("pulley_t", c.x + 80f, c.y))
+                val w = p.wheelWorld()!!
+                val top = c.y - p.h / 2 + w[2] * 2.6f
+                val b = add(stamp("block", c.x - 60f, top - 36f))
+                val m = add(stamp("weight", w[0] + w[2], c.y + 110f))
+                els.add(StringEl().also { it.ids = longArrayOf(b.id, p.id, m.id); it.tension = tension })
+            }
+            2 -> {
+                add(stamp("ground", c.x, c.y + 48f).also { it.w = 520f })
+                val a = add(stamp("block", c.x - 150f, c.y))
+                val b = add(stamp("block", c.x + 60f, c.y))
+                els.add(StringEl().also { it.ids = longArrayOf(a.id, b.id); it.tension = tension })
+            }
+            else -> {
+                val ceil = add(stamp("ceiling", c.x, c.y - 140f))
+                val m = add(stamp("weight", c.x, c.y + 20f))
+                els.add(StringEl().also { it.ids = longArrayOf(ceil.id, m.id); it.tension = tension })
+            }
+        }
+        doc.els.removeAll(els.toSet())
+        doc.add(els)
+        selection.clear(); selection.addAll(els)
+        if (tool != Tool.SELECT) { prevTool = tool; tool = Tool.SELECT }
+        contentChanged()
+    }
+
     // ------------------------------------------------------------------ распознавание фигур (удержание пера)
 
     private fun tryRecognize() {
         val s = curStroke ?: return
         if (penId == -1 || s.n < 6) return
-        val n = s.n
-        val xs = FloatArray(n) { s.x(it) }; val ys = FloatArray(n) { s.y(it) }
-        var len = 0f
-        for (i in 1 until n) len += Geo.dist(xs[i - 1], ys[i - 1], xs[i], ys[i])
-        val b = s.bounds(dctx)
-        val diag = hypot(b.width(), b.height())
-        if (len * scale < 40f) return
-        val c = s.color; val w = max(1.5f, s.width * 0.8f)
-        val endGap = Geo.dist(xs[0], ys[0], xs[n - 1], ys[n - 1])
-        val shape: El? = if (endGap > 0.22f * len && endGap > 0.3f * diag) {
-            // незамкнутая: прямая?
-            if (endGap / len > 0.92f) LineEl().also {
-                it.x1 = xs[0]; it.y1 = ys[0]
-                val e = snapAngle(xs[0], ys[0], xs[n - 1], ys[n - 1]); it.x2 = e.x; it.y2 = e.y
-                it.color = c; it.width = w
-            } else {
-                val keep = Geo.rdp(xs, ys, diag * 0.07f)
-                if (keep.size in 3..6) PolyEl().also {
-                    it.closed = false; it.color = c; it.width = w
-                    it.pts = FloatArray(keep.size * 2) { k -> if (k % 2 == 0) xs[keep[k / 2]] else ys[keep[k / 2]] }
-                } else null
-            }
-        } else {
-            // замкнутая: окружность/эллипс или многоугольник
-            var cx = 0f; var cy = 0f
-            for (i in 0 until n) { cx += xs[i]; cy += ys[i] }
-            cx /= n; cy /= n
-            val ds = FloatArray(n) { Geo.dist(cx, cy, xs[it], ys[it]) }
-            val mean = ds.average().toFloat()
-            val std = sqrt(ds.map { (it - mean) * (it - mean) }.average()).toFloat()
-            val keep = Geo.rdp(xs, ys, diag * 0.085f)
-            val corners = keep.size - (if (Geo.dist(xs[keep.first()], ys[keep.first()], xs[keep.last()], ys[keep.last()]) < diag * 0.2f) 1 else 0)
-            if (std / mean < 0.13f && corners > 4) {
-                CircleEl().also { it.cx = cx; it.cy = cy; it.rx = mean; it.ry = mean; it.color = c; it.width = w; it.showCenter = false }
-            } else if (corners in 3..6 && std / mean >= 0.06f) {
-                val idx = keep.take(corners)
-                var pts = FloatArray(corners * 2) { k -> if (k % 2 == 0) xs[idx[k / 2]] else ys[idx[k / 2]] }
-                if (corners == 4) {
-                    // почти прямоугольник, выровненный по осям → идеальный прямоугольник
-                    val bl = b.left + s.width; val br = b.right - s.width; val bt = b.top + s.width; val bb = b.bottom - s.width
-                    var aligned = true
-                    for (k in 0 until 4) {
-                        val x1 = pts[k * 2]; val y1 = pts[k * 2 + 1]; val x2 = pts[(k * 2 + 2) % 8]; val y2 = pts[(k * 2 + 3) % 8]
-                        val a = abs(Geo.angleDeg(x1, y1, x2, y2)) % 90f
-                        if (a > 12f && a < 78f) aligned = false
-                    }
-                    if (aligned) pts = floatArrayOf(bl, bt, br, bt, br, bb, bl, bb)
-                }
-                PolyEl().also { it.closed = true; it.color = c; it.width = w; it.pts = pts }
-            } else if (std / mean < 0.22f) {
-                CircleEl().also { it.cx = b.centerX(); it.cy = b.centerY(); it.rx = b.width() / 2 - s.width / 2; it.ry = b.height() / 2 - s.width / 2; it.color = c; it.width = w; it.showCenter = false }
-            } else null
-        }
-        if (shape != null) {
-            if (s.kind == 2) { host?.toast("Маркер не превращается в фигуры"); return }
-            recognized = shape
-            preview = shape
-            curStroke = null
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            invalidate()
-        }
+        val shape = Recognizer.recognize(s, scale) ?: return
+        if (s.kind == 2) { host?.toast("Маркер не превращается в фигуры"); return }
+        recognized = shape
+        preview = shape
+        curStroke = null
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        invalidate()
     }
 
     private fun adjustRecognized(e: El, x: Float, y: Float) {
@@ -1696,9 +1779,42 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         return null
     }
 
+    // ------------------------------------------------------------------ редактирование вершин
+
+    /** Ручки вершин у одиночного выделенного объекта. */
+    private fun editHandles(e: El): List<PointF> = when (e) {
+        is PolyEl -> List(e.count) { PointF(e.pts[it * 2], e.pts[it * 2 + 1]) }
+        is LineEl -> listOf(PointF(e.x1, e.y1), PointF(e.x2, e.y2))
+        is CircleEl -> if (e.isCircle) listOf(PointF(e.cx + e.rx, e.cy)) else listOf(PointF(e.cx + e.rx, e.cy), PointF(e.cx, e.cy + e.ry))
+        is AngleEl -> listOf(PointF(e.ax, e.ay), PointF(e.vx, e.vy), PointF(e.bx, e.by))
+        is PointEl -> emptyList()
+        else -> emptyList()
+    }
+
+    private fun setHandle(e: El, i: Int, x: Float, y: Float) {
+        when (e) {
+            is PolyEl -> { e.pts[i * 2] = x; e.pts[i * 2 + 1] = y }
+            is LineEl -> if (i == 0) { e.x1 = x; e.y1 = y } else { e.x2 = x; e.y2 = y }
+            is CircleEl -> if (e.isCircle) { val r = max(2f, Geo.dist(e.cx, e.cy, x, y)); e.rx = r; e.ry = r } else if (i == 0) e.rx = max(2f, abs(x - e.cx)) else e.ry = max(2f, abs(y - e.cy))
+            is AngleEl -> when (i) { 0 -> { e.ax = x; e.ay = y }; 1 -> { e.vx = x; e.vy = y }; else -> { e.bx = x; e.by = y } }
+        }
+        e.invalidateCache()
+    }
+
+    private var handleIdx = -1
+
+    private fun handleTarget(): El? = if (selection.size == 1 && activeTool == Tool.SELECT) selection[0] else null
+
     private fun selectDown(x: Float, y: Float, sxp: Float, syp: Float) {
         val sb = selBounds()
         val d = resources.displayMetrics.density
+        handleTarget()?.let { e ->
+            val hs = editHandles(e)
+            val k = hs.indices.minByOrNull { hypot(sx(hs[it].x) - sxp, sy(hs[it].y) - syp) }
+            if (k != null && hypot(sx(hs[k].x) - sxp, sy(hs[k].y) - syp) < 22f * d) {
+                handleIdx = k; selOp = 5; beginTransform(); return
+            }
+        }
         if (sb != null) {
             val r = RectF(sx(sb.left), sy(sb.top), sx(sb.right), sy(sb.bottom)); r.inset(-6f, -6f)
             val hr = 22f * d
@@ -1731,6 +1847,14 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     }
 
     private fun selectMove(x: Float, y: Float) {
+        if (selOp == 5) {
+            val e = selection.firstOrNull() ?: return
+            val sp = snapExcept(x, y, e)
+            setHandle(e, handleIdx, sp.x, sp.y)
+            if (e is LineEl) hud = lenText(Geo.dist(e.x1, e.y1, e.x2, e.y2), e.x1, e.y1, e.x2, e.y2)
+            if (e is CircleEl) hud = "r = " + lenText(e.rx, e.cx, e.cy, e.cx + e.rx, e.cy)
+            invalidate(); return
+        }
         when (selOp) {
             1 -> { lasso.add(PointF(x, y)); invalidate() }
             2, 3, 4 -> {
@@ -1801,7 +1925,8 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 lasso.clear()
                 host?.onStateChanged()
             }
-            2, 3, 4 -> {
+            2, 3, 4, 5 -> {
+                hud = null
                 opTx?.commit(); opTx = null
                 liveIds.clear()
                 contentChanged()
@@ -1870,7 +1995,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val arr = org.json.JSONArray()
         val ids = selection.map { it.id }.toSet()
         // связи между выделенными объектами копируются вместе с ними
-        val extra = doc.els.filter { it is LinkEl && it.from in ids && it.to in ids && it.id !in ids }
+        val extra = doc.els.filter { (it is LinkEl && it.from in ids && it.to in ids || it is StringEl && it.ids.all { i -> i in ids }) && it.id !in ids }
         for (e in selection + extra) arr.put(e.toJson())
         clipboard = arr.toString()
         if (cut) deleteSelection()
@@ -1893,6 +2018,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         for (e in copies) {
             if (e is PlotEl) map[e.axesId]?.let { e.axesId = it }
             if (e is LinkEl) { map[e.from]?.let { e.from = it }; map[e.to]?.let { e.to = it } }
+            if (e is StringEl) e.ids = e.ids.map { map[it] ?: it }.toLongArray()
             if (e.movable) e.transform(m)
         }
         doc.add(copies)
@@ -1923,6 +2049,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         for (c in copies) {
             if (c is PlotEl) map[c.axesId]?.let { c.axesId = it }
             if (c is LinkEl) { map[c.from]?.let { c.from = it }; map[c.to]?.let { c.to = it } }
+            if (c is StringEl) c.ids = c.ids.map { map[it] ?: it }.toLongArray()
             if (c.movable) c.transform(m)
         }
         doc.add(copies)
@@ -1998,6 +2125,45 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     }
 
     companion object {
+        val SHAPES = listOf(
+            "Прямоугольник", "Квадрат", "Равнобедренный треугольник", "Прямоугольный треугольник", "Параллелограмм",
+            "Равнобедренная трапеция", "Многоугольник по точкам", "Шестиугольник", "Равносторонний треугольник", "Ромб",
+            "Пятиугольник", "Прямоугольная трапеция", "Восьмиугольник", "Дельтоид"
+        )
+        const val SHAPE_POLY = 6
+        /** Фигуры, которые строятся в квадратной рамке (правильные). */
+        private val REGULAR = setOf(1, 7, 8, 10, 12)
+
+        /** Вершины фигуры, вписанной в рамку от (x1, y1) до (x2, y2). */
+        fun shapePts(mode: Int, x1: Float, y1: Float, x2: Float, y2: Float): FloatArray {
+            var bx = x2; var by = y2
+            if (mode in REGULAR) {
+                val s = max(abs(x2 - x1), abs(y2 - y1))
+                bx = x1 + s * (if (x2 >= x1) 1 else -1); by = y1 + s * (if (y2 >= y1) 1 else -1)
+            }
+            val l = min(x1, bx); val r = max(x1, bx); val t = min(y1, by); val b = max(y1, by)
+            val cx = (l + r) / 2; val cy = (t + b) / 2
+            fun regular(n: Int, startDeg: Double): FloatArray {
+                val rr = min(r - l, b - t) / 2
+                return FloatArray(n * 2) { i -> val a = Math.toRadians(startDeg) + (i / 2) * 2 * PI / n; if (i % 2 == 0) cx + (rr * cos(a)).toFloat() else cy + (rr * sin(a)).toFloat() }
+            }
+            return when (mode) {
+                0, 1 -> floatArrayOf(l, t, r, t, r, b, l, b)
+                2 -> floatArrayOf(cx, t, r, b, l, b)
+                3 -> floatArrayOf(l, t, l, b, r, b)
+                4 -> { val k = (r - l) * 0.25f; floatArrayOf(l + k, t, r, t, r - k, b, l, b) }
+                5 -> { val k = (r - l) * 0.22f; floatArrayOf(l + k, t, r - k, t, r, b, l, b) }
+                7 -> regular(6, -90.0)
+                8 -> { val side = r - l; val h = side * sqrt(3f) / 2; floatArrayOf(cx, b - h, r, b, l, b) }
+                9 -> floatArrayOf(cx, t, r, cy, cx, b, l, cy)
+                10 -> regular(5, -90.0)
+                11 -> floatArrayOf(l, t, l + (r - l) * 0.6f, t, r, b, l, b)
+                12 -> regular(8, -112.5)
+                13 -> floatArrayOf(cx, t, r, t + (b - t) * 0.35f, cx, b, l, t + (b - t) * 0.35f)
+                else -> floatArrayOf(l, t, r, t, r, b, l, b)
+            }
+        }
+
         /** Буфер объектов общий для всех холстов. */
         var clipboard: String? = null
         const val MIN_SCALE = 0.08f

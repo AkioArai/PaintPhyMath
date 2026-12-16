@@ -28,6 +28,8 @@ class Prefs(ctx: Context) {
     /** Касание 2 пальцами — отмена, 3 — повтор. По умолчанию выключено: легко задеть рукой. */
     var gestureUndo: Boolean get() = b("gestureUndo2", false); set(v) = put("gestureUndo2", v)
     /** Холст заблокирован от пальцев: не двигается и не масштабируется рукой. */
+    /** Раздел: 0 матанализ, 1 аналитическая геометрия и линейная алгебра, 2 физика, 3 свободное рисование; −1 — ещё не выбран. */
+    var section: Int get() = i("section", -1); set(v) = put("section", v)
     var canvasLock: Boolean get() = b("canvasLock", false); set(v) = put("canvasLock", v)
     /** Игнорировать крупные касания (ладонь, ребро ладони). */
     var palmReject: Boolean get() = b("palmReject", true); set(v) = put("palmReject", v)
@@ -103,6 +105,14 @@ class Prefs(ctx: Context) {
         )
 
         fun actionName(a: Int) = ACTIONS.firstOrNull { it.first == a }?.second ?: "—"
+
+        val SECTIONS = listOf("Матанализ", "Ангем и линал", "Физика", "Свободно")
+        val SECTION_HINTS = listOf(
+            "Графики, касательные, интегралы, ряды, пределы, таблицы значений",
+            "Векторы, координаты, прямые и окружности, фигуры, углы, матрицы и системы",
+            "Тела, опоры, блоки, нити, силы, схемы, графики опыта, константы",
+            "Только рисование и заметки, без лишних инструментов"
+        )
 
         val INPUT_MODES = listOf(
             "Авто: при обнаружении стилуса рисует только перо",

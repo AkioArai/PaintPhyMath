@@ -45,6 +45,7 @@ class MainActivity : Activity(), CanvasView.Host {
     private lateinit var protBtn: IconView
     private lateinit var actionBar: LinearLayout
     private lateinit var lockChip: TextView
+    private lateinit var sectionChip: TextView
     private lateinit var railScroll: ScrollView
     private lateinit var rail: LinearLayout
     private lateinit var optionsHolder: FrameLayout
@@ -72,6 +73,7 @@ class MainActivity : Activity(), CanvasView.Host {
         buildUi()
         val doc = prefs.lastDoc.takeIf { it.isNotEmpty() }?.let { store.load(it) } ?: store.list().firstOrNull()?.let { store.load(it.id) } ?: Doc()
         openDoc(doc)
+        if (prefs.section < 0) handler.post { Dialogs.sectionPicker(this, true) }
         detectPens()
         (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(object : InputManager.InputDeviceListener {
             override fun onInputDeviceAdded(id: Int) = detectPens(true)
@@ -146,6 +148,8 @@ class MainActivity : Activity(), CanvasView.Host {
             setOnClickListener { renameDoc() }
         }
         topBar.addView(titleView)
+        sectionChip = Ui.chip(this, "", true) { Dialogs.sectionPicker(this) }.withHint("Раздел: какие инструменты показывать")
+        topBar.addView(sectionChip)
         root.addView(topBar, FrameLayout.LayoutParams(Ui.WRAP, dpi(52f), Gravity.TOP or Gravity.START).apply { setMargins(dpi(10f), dpi(10f), 0, 0) })
 
         actionBar = LinearLayout(this).apply {
@@ -162,9 +166,8 @@ class MainActivity : Activity(), CanvasView.Host {
         actionBar.addView(undoBtn); actionBar.addView(redoBtn)
         actionBar.addView(Ui.vsep(this))
         actionBar.addView(Ui.iconButton(this, "plus", Color.WHITE, 42f, Ui.ACCENT) { Dialogs.insertMenu(this) }.withHint("Вставить: графики, формулы, физика…"))
-        rulerBtn = Ui.iconButton(this, "ruler", fg) { canvas.rulerVisible = !canvas.rulerVisible }.withHint("Линейка")
+        rulerBtn = Ui.iconButton(this, "ruler", fg) { canvas.rulerVisible = !canvas.rulerVisible }.withHint("Линейка на экране")
         protBtn = Ui.iconButton(this, "protractor", fg) { canvas.protractorVisible = !canvas.protractorVisible }.withHint("Транспортир")
-        actionBar.addView(rulerBtn); actionBar.addView(protBtn)
         actionBar.addView(Ui.iconButton(this, "export", fg) { Dialogs.export(this) }.withHint("Сохранить SVG / PNG / PDF"))
         actionBar.addView(Ui.iconButton(this, "more", fg) { moreMenu() }.withHint("Ещё"))
         root.addView(actionBar, FrameLayout.LayoutParams(Ui.WRAP, dpi(52f), Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(10f), dpi(10f), 0) })
@@ -174,19 +177,6 @@ class MainActivity : Activity(), CanvasView.Host {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dpi(5f), dpi(7f), dpi(5f), dpi(7f))
-        }
-        val groups = listOf(
-            listOf(Tool.PEN, Tool.PENCIL, Tool.MARKER, Tool.ERASER, Tool.SELECT),
-            listOf(Tool.LINE, Tool.CIRCLE, Tool.SHAPE, Tool.TEXT),
-            listOf(Tool.POINT, Tool.ANGLE, Tool.AXES, Tool.LINK, Tool.STAMP, Tool.LASER),
-        )
-        groups.forEachIndexed { gi, g ->
-            if (gi > 0) rail.addView(View(this).apply { setBackgroundColor(0xFFE5E7EB.toInt()) }, LinearLayout.LayoutParams(dpi(26f), dpi(1f)).apply { setMargins(0, dpi(5f), 0, dpi(5f)) })
-            for (t in g) {
-                val b = Ui.iconButton(this, t.icon, Ui.TEXT, 44f) { selectTool(t) }.withHint(t.title)
-                rail.addView(b, LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { setMargins(0, dpi(1f), 0, dpi(1f)) })
-                toolButtons[t] = b
-            }
         }
         railScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -241,23 +231,23 @@ class MainActivity : Activity(), CanvasView.Host {
         })
 
         // статус пера и масштаб
-        statusChip = Ui.text(this, "", 12f, Color.WHITE, true).apply {
-            background = Ui.ripple(Ui.round(0xE6232342.toInt(), dp(16f)), dp(16f))
+        statusChip = Ui.text(this, "", 12f, Ui.TEXT, true).apply {
+            background = Ui.ripple(Ui.round(Color.WHITE, dp(16f)), dp(16f))
             setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f))
-            elevation = dp(4f)
+            elevation = dp(3f)
             setOnClickListener { Dialogs.inputMode(this@MainActivity) }
-        }
-        lockChip = Ui.text(this, "", 12f, Color.WHITE, true).apply {
+        }.withHint("Перо и рука: кто рисует, защита от ладони")
+        lockChip = Ui.text(this, "", 12f, Ui.TEXT, true).apply {
             setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f))
-            elevation = dp(4f)
+            elevation = dp(3f)
             setOnClickListener { canvas.performAction(Prefs.A_LOCK, false) }
-        }
+        }.withHint("Закрепить холст: рука не двигает и не масштабирует")
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         chips.addView(statusChip)
         chips.addView(lockChip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { setMargins(dpi(8f), 0, 0, 0) })
         root.addView(chips, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dpi(12f), 0, 0, dpi(14f)) })
-        zoomChip = Ui.text(this, "100%", 12f, Color.WHITE, true).apply {
-            background = Ui.ripple(Ui.round(0xE6232342.toInt(), dp(16f)), dp(16f))
+        zoomChip = Ui.text(this, "100%", 12f, Ui.TEXT, true).apply {
+            background = Ui.ripple(Ui.round(Color.WHITE, dp(16f)), dp(16f))
             setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f))
             elevation = dp(4f)
             setOnClickListener { zoomMenu() }
@@ -266,6 +256,53 @@ class MainActivity : Activity(), CanvasView.Host {
 
         setContentView(root)
         applyHandedness()
+        buildRail()
+    }
+
+    /** Инструменты зависят от раздела: общие (рисование) + самое нужное для предмета. */
+    fun buildRail() {
+        rail.removeAllViews(); toolButtons.clear()
+        val sec = prefs.section
+        val base = listOf(Tool.PEN, Tool.MARKER, Tool.ERASER, Tool.SELECT, Tool.TEXT)
+        val tools = when (sec) {
+            0 -> listOf(Tool.AXES, Tool.POINT, Tool.LINE)
+            1 -> listOf(Tool.LINE, Tool.CIRCLE, Tool.SHAPE, Tool.POINT, Tool.ANGLE, Tool.AXES)
+            2 -> listOf(Tool.STAMP, Tool.STRING, Tool.LINE, Tool.LINK)
+            else -> listOf(Tool.LINE, Tool.CIRCLE, Tool.SHAPE)
+        }
+        val actions: List<Triple<String, String, () -> Unit>> = when (sec) {
+            0 -> listOf(
+                Triple("graph", "График функции") { Dialogs.plot(this, PlotEl.FX) },
+                Triple("series", "Ряды и последовательности") { Dialogs.series(this) },
+            )
+            1 -> listOf(Triple("matrix", "Матрицы, определители, системы") { Dialogs.matrix(this) })
+            2 -> listOf(
+                Triple("ground", "Готовые схемы: Атвуд, блок на столе…") { Dialogs.schemes(this) },
+                Triple("const", "Константы и формулы физики") { Dialogs.constants(this) },
+            )
+            else -> emptyList()
+        }
+        fun sep() = rail.addView(View(this).apply { setBackgroundColor(0xFFE5E7EB.toInt()) }, LinearLayout.LayoutParams(dpi(24f), dpi(1f)).apply { setMargins(0, dpi(5f), 0, dpi(5f)) })
+        fun addTool(t: Tool) {
+            val b = Ui.iconButton(this, t.icon, Ui.TEXT, 44f) { selectTool(t) }.withHint(t.title)
+            rail.addView(b, LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { setMargins(0, dpi(1f), 0, dpi(1f)) })
+            toolButtons[t] = b
+        }
+        base.forEach { addTool(it) }
+        sep()
+        tools.forEach { addTool(it) }
+        if (actions.isNotEmpty()) {
+            sep()
+            for ((icon, hint, act) in actions) {
+                rail.addView(Ui.iconButton(this, icon, Ui.ACCENT, 44f) { act() }.withHint(hint), LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { setMargins(0, dpi(1f), 0, dpi(1f)) })
+            }
+        }
+        sectionChip.text = Prefs.SECTIONS.getOrElse(sec) { "Раздел" } + " ▾"
+        // привычный режим «линейки» для раздела
+        canvas.lineMode = when (sec) { 1 -> 2; 2 -> 6; else -> 0 }
+        if (canvas.tool !in base && canvas.tool !in tools) selectTool(Tool.PEN)
+        lastOptionsKey = ""
+        refreshUi()
     }
 
     fun applyHandedness() {
@@ -283,11 +320,15 @@ class MainActivity : Activity(), CanvasView.Host {
         topBar.visibility = v; actionBar.visibility = v; railScroll.visibility = v; optionsHolder.visibility = v
         if (uiHidden) toast("Панели скрыты. Нажмите ⤢ в углу или кнопку пера, чтобы вернуть")
         zoomChip.text = if (uiHidden) "⤢ Панели" else zoomText()
+        statusChip.visibility = v
     }
 
     private fun moreMenu() {
         val items = ArrayList<Pair<String, () -> Unit>>()
         if (CanvasView.clipboard != null) items.add("Вставить скопированное" to { canvas.paste() })
+        items.add((if (canvas.rulerVisible) "Убрать линейку" else "Линейка на экране") to { canvas.rulerVisible = !canvas.rulerVisible })
+        items.add((if (canvas.protractorVisible) "Убрать транспортир" else "Транспортир") to { canvas.protractorVisible = !canvas.protractorVisible })
+        items.add("Раздел: " + Prefs.SECTIONS.getOrElse(prefs.section) { "—" } to { Dialogs.sectionPicker(this) })
         items.add("Бумага и фон" to { Dialogs.paper(this) })
         items.add("Перо, рука и защита от ладони" to { Dialogs.inputMode(this) })
         items.add((if (prefs.canvasLock) "Разблокировать холст" else "Заблокировать холст от руки") to { canvas.performAction(Prefs.A_LOCK, false) })
@@ -340,8 +381,9 @@ class MainActivity : Activity(), CanvasView.Host {
             b.invalidate()
         }
         val locked = prefs.canvasLock
-        lockChip.text = if (locked) "🔒 Холст закреплён" else "🔓"
-        lockChip.background = Ui.ripple(Ui.round(if (locked) 0xF0DC2626.toInt() else 0xE6232342.toInt(), dp(16f)), dp(16f))
+        lockChip.text = if (locked) "🔒 Закреплён" else "🔓"
+        lockChip.setTextColor(if (locked) Color.WHITE else Ui.TEXT)
+        lockChip.background = Ui.ripple(Ui.round(if (locked) 0xFFDC2626.toInt() else Color.WHITE, dp(16f)), dp(16f))
         lockChip.visibility = if (uiHidden) View.GONE else View.VISIBLE
         selBar.visibility = if (canvas.selection.isNotEmpty() && !uiHidden) View.VISIBLE else View.GONE
         statusChip.text = statusText()
@@ -352,29 +394,21 @@ class MainActivity : Activity(), CanvasView.Host {
     private fun statusText(): String {
         val mode = canvas.effectiveInputMode()
         val pen = activePen ?: passivePen
-        val base = when (mode) {
-            1 -> "✎ Рисует только перо"
-            2 -> "✎ Перо по размеру касания"
-            else -> "☝ Рисует и палец"
+        return when (mode) {
+            1 -> if (pen != null) "✎ Перо" else "✎ Только перо"
+            2 -> "✎ Перо по касанию"
+            else -> "☝ Палец рисует"
         }
-        return if (pen != null) "$base · ⌁ $pen" else base
     }
 
     private fun rebuildOptions() {
         val t = canvas.activeTool
         val key = "$t|${canvas.colorOf(t)}|${canvas.widthOf(t)}|${canvas.lineMode}|${canvas.circleMode}|${canvas.shapeMode}|${canvas.eraserMode}|" +
-            "${canvas.selectMode}|${canvas.shapeFill}|${canvas.circleShowRadius}|${prefs.showLengths}|${canvas.linkStyle}|${canvas.stampKind}|${prefs.snapGrid}|${prefs.snapObjects}|${prefs.pressure}|${canvas.selection.size}|" +
-            "${canvas.protractorVisible}|${prefs.scribbleErase}|${CanvasView.clipboard != null}"
+            "${canvas.selectMode}|${canvas.shapeFill}|${canvas.circleShowRadius}|${canvas.linkStyle}|${canvas.stampKind}|${canvas.selection.isEmpty()}|" +
+            "${canvas.protractorVisible}|${canvas.rulerVisible}|${CanvasView.clipboard != null}|${canvas.stringChain.size}|${canvas.stringTension}"
         if (key == lastOptionsKey) return
         lastOptionsKey = key
         options.removeAllViews()
-        val drawing = t !in listOf(Tool.ERASER, Tool.SELECT, Tool.HAND, Tool.TEXT)
-        options.addView(Ui.text(this, t.title, 13f, Ui.MUTED, true).apply { setPadding(dpi(6f), 0, dpi(8f), 0) })
-        if (drawing) {
-            addColors(t)
-            addSeparator()
-            addWidths(t)
-        }
         fun modeChips(labels: List<String>, cur: Int, set: (Int) -> Unit) {
             addSeparator()
             labels.forEachIndexed { i, s -> options.addView(Ui.chip(this, s, i == cur) { set(i); lastOptionsKey = ""; refreshUi() }) }
@@ -382,73 +416,75 @@ class MainActivity : Activity(), CanvasView.Host {
         fun toggle(label: String, v: Boolean, set: (Boolean) -> Unit) {
             options.addView(Ui.chip(this, label, v) { set(!v); lastOptionsKey = ""; refreshUi() })
         }
+        fun stylePart() { addColors(t); addSeparator(); addWidths(t) }
         when (t) {
-            Tool.PEN, Tool.PENCIL -> {
-                addSeparator(); toggle("Нажим", prefs.pressure) { prefs.pressure = it }
-                toggle("Зачеркнуть = стереть", prefs.scribbleErase) { prefs.scribbleErase = it }
-            }
+            Tool.PEN, Tool.PENCIL, Tool.MARKER, Tool.POINT, Tool.LINK, Tool.AXES -> stylePart()
             Tool.ERASER -> {
-                modeChips(listOf("Объект целиком", "Частично"), canvas.eraserMode) { canvas.eraserMode = it }
+                options.addView(Ui.chip(this, "Объект целиком", canvas.eraserMode == 0) { canvas.eraserMode = 0; lastOptionsKey = ""; refreshUi() })
+                options.addView(Ui.chip(this, "Частично", canvas.eraserMode == 1) { canvas.eraserMode = 1; lastOptionsKey = ""; refreshUi() })
                 addSeparator()
                 for (s in listOf(16f, 32f, 60f)) {
                     val dot = Ui.WidthDot(this, s * 0.55f, canvas.widthOf(Tool.ERASER) == s, 0xFF9CA3AF.toInt())
                     dot.setOnClickListener { canvas.setWidth(Tool.ERASER, s); lastOptionsKey = ""; refreshUi() }
-                    options.addView(dot, LinearLayout.LayoutParams(dpi(38f), dpi(38f)))
+                    options.addView(dot, LinearLayout.LayoutParams(dpi(36f), dpi(36f)))
                 }
-                addSeparator()
-                options.addView(Ui.chip(this, "Очистить холст", false) { confirmClear() })
             }
             Tool.SELECT -> {
-                modeChips(listOf("Лассо", "Рамка"), canvas.selectMode) { canvas.selectMode = it }
+                options.addView(Ui.chip(this, "Лассо", canvas.selectMode == 0) { canvas.selectMode = 0; lastOptionsKey = ""; refreshUi() })
+                options.addView(Ui.chip(this, "Рамка", canvas.selectMode == 1) { canvas.selectMode = 1; lastOptionsKey = ""; refreshUi() })
                 addSeparator()
-                options.addView(Ui.chip(this, "Выделить всё", false) { canvas.selectAll() })
+                options.addView(Ui.chip(this, "Всё", false) { canvas.selectAll() })
                 if (CanvasView.clipboard != null) options.addView(Ui.chip(this, "Вставить", false) { canvas.paste() })
-                if (canvas.selection.isNotEmpty()) options.addView(Ui.chip(this, "Выбрано: ${canvas.selection.size}", true) {})
             }
             Tool.LINE -> {
-                modeChips(listOf("Отрезок", "Стрелка", "Вектор", "Пунктир", "Прямая", "↔"), canvas.lineMode) { canvas.lineMode = it }
-                addSeparator(); toggle("Длина", prefs.showLengths) { prefs.showLengths = it }
-                toggle("Привязка", prefs.snapObjects) { prefs.snapObjects = it }
+                addColors(t)
+                val lm = listOf(0, 1, 2, 3, 4, 6)
+                modeChips(listOf("—", "→", "a⃗", "- -", "↔ прямая", "F⃗ сила"), lm.indexOf(canvas.lineMode)) { canvas.lineMode = lm[it] }
+                addSeparator()
+                toggle("Линейка", canvas.rulerVisible) { canvas.rulerVisible = it }
                 toggle("Транспортир", canvas.protractorVisible) { canvas.protractorVisible = it }
             }
             Tool.CIRCLE -> {
-                modeChips(listOf("Центр+радиус", "Диаметр", "Эллипс", "3 точки"), canvas.circleMode) { canvas.circleMode = it }
-                addSeparator(); toggle("Показать r", canvas.circleShowRadius) { canvas.circleShowRadius = it }
+                addColors(t)
+                modeChips(listOf("Центр + R", "Диаметр", "Эллипс", "По 3 точкам"), canvas.circleMode) { canvas.circleMode = it }
+                addSeparator(); toggle("R", canvas.circleShowRadius) { canvas.circleShowRadius = it }
                 toggle("Заливка", canvas.shapeFill) { canvas.shapeFill = it }
             }
             Tool.SHAPE -> {
-                modeChips(listOf("▭", "□", "△", "◺", "▱", "⏢", "Многоугольник", "⬡"), canvas.shapeMode) { canvas.shapeMode = it }
-                addSeparator(); toggle("Заливка", canvas.shapeFill) { canvas.shapeFill = it }
-                toggle("Имена вершин", prefs.autoName) { prefs.autoName = it }
-                if (canvas.shapeMode == 6) options.addView(Ui.chip(this, "Замкнуть", false) { canvas.finishPolygon(true) })
-            }
-            Tool.POINT, Tool.ANGLE -> {
-                addSeparator(); toggle("Автоимена", prefs.autoName) { prefs.autoName = it }
-                if (t == Tool.ANGLE) toggle("Транспортир", canvas.protractorVisible) { canvas.protractorVisible = it }
-                toggle("Сетка", prefs.snapGrid) { prefs.snapGrid = it }
-                toggle("Объекты", prefs.snapObjects) { prefs.snapObjects = it }
-            }
-            Tool.AXES -> {
+                addColors(t)
                 addSeparator()
-                options.addView(Ui.chip(this, "ƒ(x) График…", false) { Dialogs.plot(this, PlotEl.FX) })
-                options.addView(Ui.chip(this, "Параметры осей…", false) { editNearestAxes() })
+                options.addView(Dialogs.ShapeIcon(this, canvas.shapeMode, true).apply { setOnClickListener { Dialogs.shapePicker(this@MainActivity) } }, LinearLayout.LayoutParams(dpi(40f), dpi(40f)))
+                options.addView(Ui.chip(this, CanvasView.SHAPES[canvas.shapeMode] + " ▾", true) { Dialogs.shapePicker(this) })
+                toggle("Заливка", canvas.shapeFill) { canvas.shapeFill = it }
+                if (canvas.shapeMode == CanvasView.SHAPE_POLY) options.addView(Ui.chip(this, "Замкнуть", false) { canvas.finishPolygon(true) })
             }
-            Tool.LINK -> modeChips(listOf("→", "—", "↔", "⇢"), canvas.linkStyle) { canvas.linkStyle = it }
+            Tool.ANGLE -> {
+                addColors(t)
+                addSeparator()
+                toggle("Транспортир", canvas.protractorVisible) { canvas.protractorVisible = it }
+            }
             Tool.STAMP -> {
+                for (k in listOf("block", "weight", "ball", "pulley", "ground", "ceiling", "wall", "table", "spring")) {
+                    val v = Dialogs.StampPreview(this, k)
+                    v.background = Ui.ripple(if (k == canvas.stampKind) Ui.round(Ui.ACCENT_SOFT, dp(10f)) else null, dp(10f))
+                    v.setOnClickListener { canvas.stampKind = k; lastOptionsKey = ""; refreshUi() }
+                    v.withHint(Stamps.def(k).title)
+                    options.addView(v, LinearLayout.LayoutParams(dpi(44f), dpi(40f)).apply { setMargins(dpi(1f), 0, dpi(1f), 0) })
+                }
                 addSeparator()
-                options.addView(Ui.chip(this, Stamps.def(canvas.stampKind).title + " ▾", true) { Dialogs.stampPicker(this) })
+                options.addView(Ui.chip(this, "Все…", false) { Dialogs.stampPicker(this) })
+                options.addView(Ui.chip(this, "Схемы…", false) { Dialogs.schemes(this) })
             }
-            Tool.TEXT -> {
+            Tool.STRING -> {
+                options.addView(Ui.text(this, if (canvas.stringChain.isEmpty()) "Коснитесь тел по очереди: брусок → блок → груз" else "Звеньев: ${canvas.stringChain.size}", 13f, Ui.MUTED).apply { setPadding(dpi(8f), 0, dpi(6f), 0) })
+                if (canvas.stringChain.size >= 2) options.addView(Ui.chip(this, "✓ Готово", true) { canvas.finishString() })
                 addSeparator()
-                options.addView(Ui.chip(this, "Коснитесь холста, чтобы добавить текст или формулу", false) {})
+                toggle("Стрелки T", canvas.stringTension.isNotEmpty()) { canvas.stringTension = if (it) "T" else "" }
             }
-            Tool.HAND -> {
-                addSeparator()
-                options.addView(Ui.chip(this, "Показать всё", false) { canvas.fitAll() })
-                options.addView(Ui.chip(this, "100%", false) { canvas.resetZoom() })
-            }
+            Tool.TEXT -> options.addView(Ui.text(this, "Коснитесь холста — формула появится сразу на доске", 13f, Ui.MUTED).apply { setPadding(dpi(8f), 0, dpi(8f), 0) })
             else -> {}
         }
+        optionsHolder.visibility = if (options.childCount == 0 || uiHidden) View.GONE else View.VISIBLE
     }
 
     private fun addSeparator() {
@@ -458,12 +494,12 @@ class MainActivity : Activity(), CanvasView.Host {
     private fun addColors(t: Tool) {
         val palette = if (t == Tool.MARKER) MARKER_COLORS else if (Paper.isDark(canvas.doc.paperColor)) DARK_COLORS else PEN_COLORS
         val cur = canvas.colorOf(t)
-        for (c in palette) {
+        for (c in palette.take(5)) {
             val sw = Ui.Swatch(this, c, c == cur)
             sw.setOnClickListener { canvas.setColor(t, c) }
             options.addView(sw, LinearLayout.LayoutParams(dpi(36f), dpi(36f)))
         }
-        if (cur !in palette) options.addView(Ui.Swatch(this, cur, true), LinearLayout.LayoutParams(dpi(36f), dpi(36f)))
+        if (cur !in palette.take(5)) options.addView(Ui.Swatch(this, cur, true), LinearLayout.LayoutParams(dpi(36f), dpi(36f)))
         val more = Ui.iconButton(this, "palette", Ui.TEXT, 36f) { Dialogs.colorPicker(this, cur) { c -> canvas.setColor(t, c) } }
         options.addView(more)
     }
@@ -529,7 +565,10 @@ class MainActivity : Activity(), CanvasView.Host {
             is CircleEl -> Dialogs.rename(this, "Подпись окружности", e.label) { n -> canvas.doc.modify(listOf(e)) { e.label = n }; canvas.contentChanged() }
             is PolyEl -> Dialogs.rename(this, "Имена вершин через запятую", e.names) { n -> canvas.doc.modify(listOf(e)) { e.names = n }; canvas.contentChanged() }
             is AngleEl -> Dialogs.rename(this, "Обозначение угла", e.label) { n -> canvas.doc.modify(listOf(e)) { e.label = n }; canvas.contentChanged() }
-            is StampEl -> Dialogs.rename(this, "Подпись шаблона", e.label) { n -> canvas.doc.modify(listOf(e)) { e.label = n }; canvas.contentChanged() }
+            is StampEl -> if (e.kind in Stamps.MASSES)
+                Dialogs.rename(this, "Обозначение массы (m_1, M, 2m…)", e.inner) { n -> canvas.doc.modify(listOf(e)) { e.inner = n }; canvas.contentChanged() }
+            else Dialogs.rename(this, "Подпись", e.label) { n -> canvas.doc.modify(listOf(e)) { e.label = n }; canvas.contentChanged() }
+            is StringEl -> Dialogs.rename(this, "Сила натяжения (пусто — без стрелок)", e.tension) { n -> canvas.doc.modify(listOf(e)) { e.tension = n }; canvas.contentChanged() }
             is LinkEl -> requestLinkLabel(e)
             else -> toast("Для этого объекта доступны цвет, толщина и трансформации")
         }

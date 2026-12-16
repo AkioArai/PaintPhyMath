@@ -46,7 +46,8 @@ class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String
 
     /** Зависимые элементы: связи и графики, ссылающиеся на указанные id. */
     fun dependents(ids: Set<Long>): List<El> = els.filter {
-        (it is LinkEl && (it.from in ids || it.to in ids)) || (it is PlotEl && it.axesId in ids)
+        (it is LinkEl && (it.from in ids || it.to in ids)) || (it is PlotEl && it.axesId in ids) ||
+            (it is StringEl && it.ids.any { i -> i in ids })
     }
 
     private fun record(ch: Change) {

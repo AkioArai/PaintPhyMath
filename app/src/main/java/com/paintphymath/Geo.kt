@@ -116,4 +116,17 @@ object Geo {
         for (m in doubleArrayOf(1.0, 2.0, 5.0, 10.0)) if (m * p >= minStep) return m * p
         return 10 * p
     }
+
+    /** Привязка направления к кратным 15°. */
+    fun snapAngle(ax: Float, ay: Float, bx: Float, by: Float): android.graphics.PointF {
+        val len = dist(ax, ay, bx, by)
+        if (len < 1f) return android.graphics.PointF(bx, by)
+        val a = Math.toDegrees(kotlin.math.atan2((by - ay).toDouble(), (bx - ax).toDouble()))
+        val sn = Math.round(a / 15.0) * 15.0
+        if (kotlin.math.abs(a - sn) < 3.5) {
+            val r = Math.toRadians(sn)
+            return android.graphics.PointF(ax + (len * kotlin.math.cos(r)).toFloat(), ay + (len * kotlin.math.sin(r)).toFloat())
+        }
+        return android.graphics.PointF(bx, by)
+    }
 }

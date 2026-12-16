@@ -344,8 +344,127 @@ object MathText {
     )
 
     /** Быстрые текстовые замены для удобного ввода со стилуса/клавиатуры. */
-    fun preprocess(src: String): String {
+    private val GREEK_WORDS = mapOf(
+        "alpha" to "α", "beta" to "β", "gamma" to "γ", "delta" to "δ", "epsilon" to "ε", "eps" to "ε", "zeta" to "ζ", "eta" to "η",
+        "theta" to "θ", "iota" to "ι", "kappa" to "κ", "lambda" to "λ", "mu" to "μ", "nu" to "ν", "xi" to "ξ", "pi" to "π",
+        "rho" to "ρ", "sigma" to "σ", "tau" to "τ", "phi" to "φ", "chi" to "χ", "psi" to "ψ", "omega" to "ω",
+        "Gamma" to "Γ", "Delta" to "Δ", "Theta" to "Θ", "Lambda" to "Λ", "Sigma" to "Σ", "Phi" to "Φ", "Psi" to "Ψ", "Omega" to "Ω",
+        "inf" to "∞", "infty" to "∞", "infinity" to "∞"
+    )
+    private val BARE_CMDS = setOf("sum", "int", "iint", "oint", "prod", "lim", "partial", "nabla", "to", "cdot", "times")
+    private val WRAP_CMDS = setOf("sqrt", "vec", "bar", "hat", "dot", "overline", "abs", "text")
+    private val wordRe = Regex("""(?<![\\\p{L}])([A-Za-z]+)(?![\p{L}])""")
+
+    private fun matchClose(s: String, open: Int): Int {
+        val o = s[open]; val c = if (o == '(') ')' else if (o == '{') '}' else ']'
+        var d = 0
+        for (i in open until s.length) { if (s[i] == o) d++ else if (s[i] == c) { d--; if (d == 0) return i } }
+        return -1
+    }
+
+    private fun matchOpen(s: String, close: Int): Int {
+        val c = s[close]; val o = if (c == ')') '(' else if (c == '}') '{' else '['
+        var d = 0
+        for (i in close downTo 0) { if (s[i] == c) d++ else if (s[i] == o) { d--; if (d == 0) return i } }
+        return -1
+    }
+
+    /**
+     * «Человеческий» ввод без обратных косых черт: x^(n+1), a/b, (x+1)/(x-1), sqrt(x), vec(F), abs(x),
+     * alpha, pi, inf, sum_(n=1)^inf, int_0^1 … — переводится в LaTeX.
+     */
+    fun friendly(src: String): String {
         var s = src
+        // слова: греческие буквы и команды без «\»
+        s = wordRe.replace(s) { m ->
+            val w = m.groupValues[1]
+            val end = m.range.last + 1
+            val nextParen = end < s.length && s[end] == '('
+            when {
+                w in WRAP_CMDS && nextParen -> "\\$w"
+                w in GREEK_WORDS -> GREEK_WORDS[w]!!
+                w in BARE_CMDS -> "\\$w"
+                else -> w
+            }
+        }
+        // \cmd( … ) → \cmd{ … }, abs( … ) → |…|
+        var guard = 0
+        while (guard++ < 50) {
+            val m = Regex("""\\(sqrt|vec|bar|hat|dot|overline|abs|text)\(""").find(s) ?: break
+            val open = m.range.last
+            val close = matchClose(s, open)
+            if (close < 0) break
+            val inner = s.substring(open + 1, close)
+            val rep = if (m.groupValues[1] == "abs") "\\left|$inner\\right|" else "\\${m.groupValues[1]}{$inner}"
+            s = s.substring(0, m.range.first) + rep + s.substring(close + 1)
+        }
+        // ^( … ) и _( … ) → ^{ … }
+        guard = 0
+        while (guard++ < 50) {
+            val i = Regex("""[\^_]\(""").find(s)?.range?.first ?: break
+            val close = matchClose(s, i + 1)
+            if (close < 0) break
+            s = s.substring(0, i + 1) + "{" + s.substring(i + 2, close) + "}" + s.substring(close + 1)
+        }
+        // индекс из нескольких русских букв: F_тр → F_{тр}
+        s = Regex("""_([А-Яа-яЁё]{2,})""").replace(s) { "_{" + it.groupValues[1] + "}" }
+        // дроби a/b
+        guard = 0
+        while (guard++ < 30) {
+            val k = s.indexOf('/')
+            if (k <= 0 || k >= s.length - 1) break
+            // левый операнд
+            var l = k - 1
+            while (l >= 0 && s[l] == ' ') l--
+            if (l < 0) break
+            val ls: Int; val left: String
+            if (s[l] == ')') {
+                val o = matchOpen(s, l); if (o < 0) break
+                var c = o
+                while (c > 0 && s[c - 1].isLetter()) c--
+                if (c > 0 && s[c - 1] == '\\') c--
+                // f(x)/x — функция целиком; (a+b)/c — скобки снимаются
+                if (c < o) { ls = c; left = s.substring(c, l + 1) } else { ls = o; left = s.substring(o + 1, l) }
+            }
+            else if (s[l] == '}') {
+                var o = matchOpen(s, l); if (o < 0) break
+                while (o > 0 && s[o - 1] == '}') { val o2 = matchOpen(s, o - 1); if (o2 < 0) break; o = o2 }
+                var c = o
+                while (c > 0 && (s[c - 1].isLetter() || s[c - 1] == '^' || s[c - 1] == '_')) c--
+                if (c > 0 && s[c - 1] == '\\') c--
+                ls = c; left = s.substring(c, l + 1)
+            } else {
+                var c = l
+                while (c > 0 && (s[c - 1].isLetterOrDigit() || s[c - 1] == '.' || s[c - 1] == '^' || s[c - 1] == '_' || s[c - 1] == '\'' || s[c - 1] == '!')) c--
+                if (c > 0 && s[c - 1] == '\\') c--
+                ls = c; left = s.substring(c, l + 1)
+            }
+            // правый операнд
+            var r = k + 1
+            while (r < s.length && s[r] == ' ') r++
+            if (r >= s.length) break
+            val re: Int; val right: String
+            if (s[r] == '(') { val c = matchClose(s, r); if (c < 0) break; re = c + 1; right = s.substring(r + 1, c) }
+            else if (s[r] == '{') { val c = matchClose(s, r); if (c < 0) break; re = c + 1; right = s.substring(r + 1, c) }
+            else {
+                var e = r
+                if (s[e] == '\\') { e++; while (e < s.length && s[e].isLetter()) e++; while (e < s.length && s[e] == '{') { val c = matchClose(s, e); if (c < 0) break; e = c + 1 } }
+                else while (e < s.length && (s[e].isLetterOrDigit() || s[e] == '.')) e++
+                if (e > r && e < s.length && s[e] == '(' && s[e - 1].isLetter()) { val c = matchClose(s, e); if (c > 0) e = c + 1 }
+                if (e < s.length && (s[e] == '^' || s[e] == '_') && e + 1 < s.length) {
+                    e++
+                    e = if (s[e] == '{') matchClose(s, e).let { if (it < 0) s.length - 1 else it } + 1 else e + 1
+                }
+                re = e; right = s.substring(r, e)
+            }
+            if (left.isBlank() || right.isBlank()) break
+            s = s.substring(0, ls) + "\\frac{$left}{$right}" + s.substring(re)
+        }
+        return s
+    }
+
+    fun preprocess(src: String): String {
+        var s = try { friendly(src) } catch (e: Exception) { src }
         val rep = listOf(
             "<=>" to "⇔", "==>" to "⇒", "=>" to "⇒", "<=" to "≤", ">=" to "≥", "!=" to "≠", "->" to "→", "<-" to "←",
             "+-" to "±", "~=" to "≈", "..." to "…", "*" to "·"

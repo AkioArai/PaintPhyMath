@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.util.TypedValue
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -76,110 +77,218 @@ object Dialogs {
 
     // ================================================================== текст / формула / название
 
-    private val TEMPLATES = listOf(
-        "a/b" to "\\frac{}{}", "xⁿ" to "^{}", "xₙ" to "_{}", "√" to "\\sqrt{}", "ⁿ√" to "\\sqrt[n]{}", "a⃗" to "\\vec{}",
-        "x̄" to "\\overline{}", "∑" to "\\sum_{n=1}^{\\infty} ", "∏" to "\\prod_{k=1}^{n} ", "∫" to "\\int_{a}^{b} ", "∮" to "\\oint ",
-        "lim" to "\\lim_{x\\to 0} ", "(A)" to "\\pmatrix{a & b \\\\ c & d}", "[A]" to "\\bmatrix{a & b \\\\ c & d}",
-        "|A|" to "\\vmatrix{a & b \\\\ c & d}", "{" to "\\cases{x + y = 1 \\\\ x - y = 0}", "()" to "\\left(  \\right)",
-        "Cₙᵏ" to "\\binom{n}{k}", "f'" to "f'(x)", "dy/dx" to "\\frac{dy}{dx}", "∂" to "\\frac{\\partial f}{\\partial x}",
-        "|x|" to "\\left| x \\right|", "ẋ" to "\\dot{}", "x̂" to "\\hat{}", "текст" to "\\text{}", "sin" to "\\sin ", "cos" to "\\cos ",
-        "log" to "\\log_{a} ", "ln" to "\\ln "
+    /** Палитры формул: (подпись-формула для кнопки, вставляемый фрагмент). «□» — место для ввода. */
+    private val PAL_BASIC = listOf(
+        "\\frac{□}{□}" to "\\frac{}{}", "x^{□}" to "^{}", "x_{□}" to "_{}", "\\sqrt{□}" to "\\sqrt{}", "\\sqrt[n]{□}" to "\\sqrt[n]{}",
+        "\\vec{□}" to "\\vec{}", "\\overline{□}" to "\\overline{}", "\\left(□\\right)" to "\\left( \\right)", "\\left|□\\right|" to "\\left| \\right|",
+        "±" to "±", "·" to "·", "≤" to "≤", "≥" to "≥", "≠" to "≠", "≈" to "≈", "→" to "→", "⇒" to "⇒", "⇔" to "⇔", "∞" to "∞", "°" to "°",
+        "\\text{текст}" to "\\text{}"
+    )
+    private val PAL_CALC = listOf(
+        "\\lim_{x\\to□}" to "\\lim_{x\\to } ", "\\sum_{n=1}^{\\infty}" to "\\sum_{n=1}^{\\infty} ", "\\int_{a}^{b}" to "\\int_{a}^{b} ", "\\int" to "\\int ",
+        "\\iint" to "\\iint ", "\\oint" to "\\oint ", "\\prod_{k=1}^{n}" to "\\prod_{k=1}^{n} ", "f'(x)" to "f'(x)", "\\frac{dy}{dx}" to "\\frac{dy}{dx}",
+        "\\frac{\\partial f}{\\partial x}" to "\\frac{\\partial f}{\\partial x}", "e^{x}" to "e^{}", "\\ln" to "\\ln ", "\\log_{a}" to "\\log_{a} ",
+        "\\sin" to "\\sin ", "\\cos" to "\\cos ", "\\tg" to "\\tg ", "n!" to "n!", "\\binom{n}{k}" to "\\binom{n}{k}", "\\{a_n\\}" to "\\{a_n\\}",
+        "\\cases{□\\\\□}" to "\\cases{ \\\\ }", "f(x)=\\cases{□\\\\□}" to "f(x) = \\cases{ , x<0 \\\\ , x\\ge 0}"
+    )
+    private val PAL_LIN = listOf(
+        "\\pmatrix{a&b\\\\c&d}" to "\\pmatrix{a & b \\\\ c & d}", "\\pmatrix{a&b&c\\\\d&e&f\\\\g&h&i}" to "\\pmatrix{a & b & c \\\\ d & e & f \\\\ g & h & i}",
+        "\\vmatrix{a&b\\\\c&d}" to "\\vmatrix{a & b \\\\ c & d}", "\\bmatrix{x\\\\y}" to "\\bmatrix{x \\\\ y}", "\\cases{x+y=□\\\\x-y=□}" to "\\cases{x + y = \\\\ x - y = }",
+        "\\vec{AB}" to "\\vec{AB}", "\\left|\\vec{a}\\right|" to "\\left|\\vec{a}\\right|", "(x;y)" to "(;)", "\\vec{a}\\cdot\\vec{b}" to "\\vec{a}\\cdot\\vec{b}",
+        "\\vec{a}\\times\\vec{b}" to "\\vec{a}\\times\\vec{b}", "⊥" to "⊥", "∥" to "∥", "∠" to "∠", "△" to "△", "A^{-1}" to "^{-1}", "A^{T}" to "^{T}", "\\det A" to "\\det ", "\\in" to "∈", "ℝ^{n}" to "ℝ^{n}"
+    )
+    private val PAL_PHYS = listOf(
+        "\\vec{F}=m\\vec{a}" to "\\vec{F} = m\\vec{a}", "\\vec{F}_{тр}" to "\\vec{F}_{тр}", "F_{тр}=\\mu N" to "F_{тр} = \\mu N", "m\\vec{g}" to "m\\vec{g}", "\\vec{N}" to "\\vec{N}",
+        "\\vec{T}" to "\\vec{T}", "\\frac{mv^{2}}{2}" to "\\frac{mv^2}{2}", "\\Delta" to "Δ", "\\vec{v}_{0}" to "\\vec{v}_0", "a=\\frac{\\Delta v}{\\Delta t}" to "a = \\frac{\\Delta v}{\\Delta t}",
+        "\\omega" to "ω", "\\mu" to "μ", "\\lambda" to "λ", "\\eta" to "η", "m_{1}" to "m_1", "m_{2}" to "m_2", "g≈9{,}8" to "g ≈ 9,8\\ \\text{м/с}^2", "\\frac{м}{с}" to "\\ \\text{м/с}"
     )
     private val GREEK = "α β γ δ ε ζ η θ ι κ λ μ ν ξ π ρ σ τ υ φ χ ψ ω Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω".split(' ')
     private val SYMS = "± ∓ × · ÷ ≤ ≥ ≠ ≈ ≡ ∼ ∝ ∞ → ⇒ ⇔ ← ↔ ↦ ∈ ∉ ⊂ ⊆ ∪ ∩ ∅ ∀ ∃ ¬ ∧ ∨ ∂ ∇ ∠ △ ⊥ ∥ ° ′ ″ ℝ ℕ ℤ ℚ ℂ ℏ ∴ ∵ … ⟨ ⟩".split(' ')
     private val UNITS = listOf("м", "см", "мм", "км", "с", "мин", "ч", "кг", "г", "м/с", "м/с^2", "км/ч", "Н", "Н·м", "Дж", "кДж", "Вт", "кВт", "Па", "кПа",
         "атм", "К", "°C", "моль", "Кл", "А", "В", "Ом", "Ф", "мкФ", "Гн", "Тл", "Вб", "Гц", "рад", "рад/с", "м^3", "л", "кг/м^3", "эВ")
     private val NAMING = listOf("Задача №", "Дано:", "Найти:", "Решение:", "Ответ:", "Доказательство:", "Пример:", "Определение:", "Теорема:",
-        "∠ABC", "△ABC", "|AB|", "\\vec{AB}", "\\overline{AB}", "A_1", "x_0", "y'", "f(x)", "f^{-1}(x)", "\\{a_n\\}", "S_n", "Δx", "\\vec{F}_{тр}", "\\vec{v}_0")
+        "∠ABC", "△ABC", "|AB|", "\\vec{AB}", "\\overline{AB}", "A_1", "x_0", "y'", "f(x)", "f^{-1}(x)", "S_n", "Δx")
 
+    /** Кнопка палитры, на которой формула нарисована, а не написана кодом. */
+    class MathChip(ctx: Context, val latex: String) : View(ctx) {
+        private val box = try { MathText.layout(latex, 17f * ctx.resources.displayMetrics.density) } catch (e: Exception) { null }
+        init {
+            val d = ctx.resources.displayMetrics.density
+            background = Ui.ripple(Ui.round(Ui.CARD, 12 * d), 12 * d)
+            isClickable = true
+        }
+        override fun onMeasure(wm: Int, hm: Int) {
+            val d = resources.displayMetrics.density
+            val b = box
+            val w = ((b?.w ?: 20f) + 20 * d).toInt().coerceAtLeast((40 * d).toInt())
+            val h = ((b?.let { it.asc + it.desc } ?: 20f) + 14 * d).toInt().coerceIn((40 * d).toInt(), (84 * d).toInt())
+            setMeasuredDimension(w, h)
+        }
+        override fun onDraw(c: Canvas) {
+            val b = box ?: return
+            val k = min(1f, (height - 8f) / (b.asc + b.desc))
+            c.save()
+            c.translate((width - b.w * k) / 2, (height - (b.asc + b.desc) * k) / 2)
+            c.scale(k, k)
+            b.draw(CanvasGfx(c, 1f), 0f, b.asc, Ui.TEXT)
+            c.restore()
+        }
+    }
+
+    /** Пустые группы показываем квадратиками, чтобы было видно, куда писать. */
+    fun withHoles(s: String) = s.replace("{}", "{□}")
+
+    /**
+     * Редактор текста и формул: панель снизу, а формула рисуется прямо на доске и меняется при каждом нажатии.
+     */
     fun text(a: MainActivity, x: Float, y: Float, existing: TextEl?) {
         val cv = a.canvas
-        val col = column(a)
-        var mode = existing?.mode ?: 1
-        var size = existing?.size ?: 24f
-        var bg = existing?.bg ?: 0
-        val color = existing?.color ?: cv.colorOf(Tool.TEXT)
-        val preview = MathPreview(a).apply { this.color = color }
-        val input = Ui.input(a, "Например: \\frac{a}{b}, x^2, \\sum_{n=1}^{\\infty}, \\vec{F} = m\\vec{a}", existing?.text ?: "", multi = true)
-        fun upd() { preview.src = input.text.toString(); preview.mode = if (mode == 3) 0 else mode; preview.size = size; preview.invalidate() }
+        val isNew = existing == null || existing.id == -1L
+        val ghost = TextEl().also {
+            it.x = x; it.y = y
+            it.mode = existing?.mode ?: 1; it.size = existing?.size ?: 26f; it.bg = existing?.bg ?: 0
+            it.color = existing?.color ?: cv.colorOf(Tool.TEXT); it.text = existing?.text ?: ""
+        }
+        cv.setGhost(ghost, if (isNew) null else existing!!.id)
+        cv.ensureVisible(x, y)
+
+        val panel = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawableTop(Color.WHITE, Ui.dp(a, 22f))
+            setPadding(dpi(a, 14f), dpi(a, 8f), dpi(a, 14f), dpi(a, 10f))
+        }
+        val dlg = Dialog(a, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+        val input = Ui.input(a, "Пишите как обычно: x^2, a/b, sqrt(x), vec(F), alpha, sum_(n=1)^inf …", existing?.text ?: "", multi = true).apply {
+            minLines = 1; maxLines = 4; setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        }
+        val info = Ui.text(a, "", 12f, Ui.MUTED)
+        fun upd() {
+            val src = input.text.toString()
+            ghost.text = if (ghost.mode == 1) withHoles(src).ifEmpty { "□" } else src.ifEmpty { "…" }
+            ghost.invalidateCache()
+            cv.invalidate()
+            info.text = if (ghost.mode == 1 && src.isNotEmpty() && src != MathText.friendly(src)) "Понято как: " + MathText.friendly(src).take(80) else ""
+        }
         Ui.onText(input) { upd() }
 
+        // строка заголовка: Отмена · режимы · Готово
+        val top = Ui.wrapRow(a)
+        var done = true // касание доски или «назад» тоже сохраняют; не сохраняет только «Отмена»
+        top.addView(Ui.button(a, "Отмена") { done = false; dlg.dismiss() })
         val modes = Ui.wrapRow(a)
         val modeNames = listOf("Формула", "Текст", "Заголовок", "Стикер")
         fun buildModes() {
             modes.removeAllViews()
+            val cur = if (ghost.bg != 0) 3 else when (ghost.mode) { 1 -> 0; 2 -> 2; else -> 1 }
             modeNames.forEachIndexed { i, s ->
-                val cur = if (bg != 0) 3 else mode
                 modes.addView(Ui.chip(a, s, i == cur) {
                     when (i) {
-                        0 -> { mode = 1; bg = 0 }
-                        1 -> { mode = 0; bg = 0 }
-                        2 -> { mode = 2; bg = 0; if (size < 30f) size = 34f }
-                        3 -> { mode = 0; bg = 0xFFFEF3C7.toInt() }
+                        0 -> { ghost.mode = 1; ghost.bg = 0 }
+                        1 -> { ghost.mode = 0; ghost.bg = 0 }
+                        2 -> { ghost.mode = 2; ghost.bg = 0; if (ghost.size < 30f) ghost.size = 34f }
+                        3 -> { ghost.mode = 0; ghost.bg = 0xFFFEF3C7.toInt() }
                     }
                     buildModes(); upd()
                 })
             }
         }
         buildModes()
-        col.addView(Ui.hscroll(a, modes))
-        col.addView(preview, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 96f)).apply { setMargins(0, dpi(a, 6f), 0, dpi(a, 6f)) })
-        col.addView(input)
+        top.addView(Ui.hscroll(a, modes), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        top.addView(Ui.button(a, "Готово", true) { done = true; dlg.dismiss() })
+        panel.addView(top)
+        panel.addView(input)
+        panel.addView(info)
 
-        // палитры
+        // палитры с нарисованными формулами
         val tabs = Ui.wrapRow(a)
-        val palette = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-        val tabNames = listOf("Шаблоны", "Названия", "Греческие", "Символы", "Единицы")
+        val palette = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val sec = a.prefs.section
+        val tabList = ArrayList<Pair<String, List<Pair<String, String>>>>()
+        tabList.add("Основное" to PAL_BASIC)
+        val subj = listOf("Анализ" to PAL_CALC, "Линал / ангем" to PAL_LIN, "Физика" to PAL_PHYS)
+        if (sec in 0..2) tabList.add(subj[sec])
+        for ((i, t) in subj.withIndex()) if (i != sec) tabList.add(t)
+        tabList.add("Названия" to (listOf(cv.nextPointName() to cv.nextPointName()) + NAMING.map { it to it }))
+        tabList.add("αβγ" to GREEK.map { it to it })
+        tabList.add("Символы" to SYMS.map { it to it })
+        tabList.add("Единицы" to UNITS.map { "\\text{$it}" to "\\ \\text{$it}" })
         var tab = 0
         fun buildPalette() {
             palette.removeAllViews()
-            val items: List<Pair<String, String>> = when (tab) {
-                0 -> TEMPLATES
-                1 -> listOf("Точка: ${cv.nextPointName()}" to cv.nextPointName()) + NAMING.map { it to it }
-                2 -> GREEK.map { it to it }
-                3 -> SYMS.map { it to it }
-                else -> UNITS.map { it to "\\ " + it }
+            for ((label, snip) in tabList[tab].second) {
+                val chip = MathChip(a, label)
+                chip.setOnClickListener { Ui.insertSnippet(input, snip) }
+                palette.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { setMargins(dpi(a, 3f), dpi(a, 3f), dpi(a, 3f), dpi(a, 3f)) })
             }
-            for ((label, snip) in items) palette.addView(Ui.chip(a, label, false) { Ui.insertSnippet(input, snip) })
         }
         fun buildTabs() {
             tabs.removeAllViews()
-            tabNames.forEachIndexed { i, s -> tabs.addView(Ui.chip(a, s, i == tab) { tab = i; buildTabs(); buildPalette() }) }
+            tabList.forEachIndexed { i, t -> tabs.addView(Ui.chip(a, t.first, i == tab) { tab = i; buildTabs(); buildPalette() }) }
+            tabs.addView(Ui.chip(a, "= Вычислить", false) {
+                val r = calcLine(input.text.toString())
+                if (r == null) a.toast("Не удалось вычислить последнюю строку") else { input.setText(r); input.setSelection(r.length) }
+            })
+            tabs.addView(Ui.chip(a, "? Как писать", false) { formulaHelp(a) })
         }
         buildTabs(); buildPalette()
-        col.addView(Ui.hscroll(a, tabs))
-        col.addView(Ui.hscroll(a, palette))
-        val calc = Ui.wrapRow(a)
-        calc.addView(Ui.chip(a, "= Вычислить", false) {
-            val r = calcLine(input.text.toString())
-            if (r == null) a.toast("Не удалось вычислить последнюю строку") else { input.setText(r); input.setSelection(r.length) }
-        })
-        calc.addView(Ui.text(a, "пишите «2^10 + sin(pi/6)» или «\\frac{3}{4}\\cdot 8» и нажмите — ответ допишется", 12f, Ui.MUTED).apply { setPadding(dpi(a, 6f), 0, 0, 0) })
-        col.addView(calc)
-        col.addView(Ui.labeled(a, "Размер", Ui.seek(a, 90, (size - 10).toInt()) { size = 10f + it; upd() }))
-        col.addView(Ui.text(a, "Подсказка: -> → стрелка, <= ≤, != ≠, * → ·, перенос строки — новая строка.", 12f, Ui.MUTED))
-        upd()
+        panel.addView(Ui.hscroll(a, tabs))
+        panel.addView(Ui.hscroll(a, palette))
+        val sizeRow = Ui.wrapRow(a)
+        sizeRow.addView(Ui.text(a, "Размер", 12f, Ui.MUTED))
+        sizeRow.addView(Ui.seek(a, 90, (ghost.size - 10).toInt()) { ghost.size = 10f + it; upd() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        panel.addView(sizeRow)
 
-        val d = AlertDialog.Builder(a)
-            .setTitle(if (existing == null || existing.id == -1L) "Текст, формула, название" else "Редактировать")
-            .setView(scroll(a, col))
-            .setPositiveButton("Готово") { _, _ ->
-                val s = input.text.toString()
-                if (existing != null && existing.id != -1L) {
-                    if (s.isBlank()) { cv.doc.remove(listOf(existing)); cv.contentChanged(); return@setPositiveButton }
-                    cv.doc.modify(listOf(existing)) { existing.text = s; existing.mode = mode; existing.size = size; existing.bg = bg; existing.invalidateCache() }
-                    cv.contentChanged()
-                } else if (s.isNotBlank()) {
-                    val t = TextEl().also { it.x = x; it.y = y; it.text = s; it.mode = mode; it.size = size; it.bg = bg; it.color = color }
-                    cv.doc.add(t); cv.contentChanged()
-                }
+        dlg.setContentView(panel)
+        dlg.setCanceledOnTouchOutside(true)
+        dlg.window?.let { w ->
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            w.setGravity(Gravity.BOTTOM)
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dlg.setOnDismissListener {
+            val s = input.text.toString()
+            cv.clearGhost()
+            if (!done) return@setOnDismissListener
+            if (!isNew) {
+                val ex = existing!!
+                if (s.isBlank()) { cv.doc.remove(listOf(ex)); cv.contentChanged(); return@setOnDismissListener }
+                cv.doc.modify(listOf(ex)) { ex.text = s; ex.mode = ghost.mode; ex.size = ghost.size; ex.bg = ghost.bg; ex.invalidateCache() }
+                cv.contentChanged()
+            } else if (s.isNotBlank()) {
+                val t = TextEl().also { it.x = x; it.y = y; it.text = s; it.mode = ghost.mode; it.size = ghost.size; it.bg = ghost.bg; it.color = ghost.color }
+                cv.doc.add(t); cv.contentChanged()
             }
-            .setNegativeButton("Отмена", null)
-            .create()
-        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        d.show()
+        }
+        upd()
+        dlg.show()
         input.requestFocus()
         input.setSelection(input.text.length)
+    }
+
+    private class GradientDrawableTop(color: Int, r: Float) : android.graphics.drawable.GradientDrawable() {
+        init { setColor(color); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+    }
+
+    /** Шпаргалка: что набрать → что получится. */
+    fun formulaHelp(a: MainActivity) {
+        val col = column(a, 16f)
+        val rows = listOf(
+            "x^2" to "степень", "x^(n+1)" to "степень из нескольких символов", "x_1" to "индекс", "a/b" to "дробь", "(x+1)/(x-1)" to "дробь со скобками",
+            "sqrt(x)" to "корень", "vec(F)" to "вектор", "abs(x)" to "модуль", "alpha, beta, pi, omega" to "греческие буквы", "inf" to "бесконечность",
+            "sum_(n=1)^inf a_n" to "сумма ряда", "int_0^1 f(x) dx" to "интеграл", "lim_(x to 0) sin(x)/x" to "предел", "->  <=  >=  !=  +-" to "→ ≤ ≥ ≠ ±",
+            "\\pmatrix{a & b \\\\ c & d}" to "матрица (или кнопка в «Линал»)"
+        )
+        for ((src, hint) in rows) {
+            val r = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(a, 4f), 0, dpi(a, 4f)) }
+            r.addView(Ui.text(a, src, 14f, Ui.ACCENT).apply { typeface = android.graphics.Typeface.MONOSPACE }, LinearLayout.LayoutParams(0, Ui.WRAP, 1.2f))
+            r.addView(MathChip(a, src), LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
+            r.addView(Ui.text(a, "  $hint", 12f, Ui.MUTED), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            col.addView(r)
+        }
+        col.addView(Ui.text(a, "Можно писать и обычным LaTeX: \\frac{a}{b}, \\vec{F}, \\int_a^b. Формула сразу видна на доске.", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 8f), 0, 0) })
+        AlertDialog.Builder(a).setTitle("Как писать формулы").setView(scroll(a, col)).setPositiveButton("Понятно", null).show()
     }
 
     /** Вычисляет последнюю строку (часть после последнего «=») и дописывает « = ответ». */
@@ -283,33 +392,40 @@ object Dialogs {
             col.addView(grid)
         }
         val cv = a.canvas
-        section("Координаты · линейная алгебра · аналитическая геометрия", listOf(
+        val geo = "Ангем · линал · координаты" to listOf<Triple<String, String, () -> Unit>>(
             Triple("axes", "Оси координат") { addAxesAtCenter(a) },
-            Triple("graph", "График y = f(x)") { plot(a, PlotEl.FX) },
-            Triple("func", "Параметрическая кривая") { plot(a, PlotEl.PARAM) },
-            Triple("circle", "Полярная кривая r(θ)") { plot(a, PlotEl.POLAR) },
-            Triple("vector", "Вектор") { a.selectTool(Tool.LINE); cv.lineMode = 2; cv.host?.onStateChanged() },
             Triple("matrix", "Матрица и калькулятор") { matrix(a) },
+            Triple("vector", "Вектор") { a.selectTool(Tool.LINE); cv.lineMode = 2; cv.host?.onStateChanged() },
             Triple("@A·x", "Линейное отображение") { plot(a, PlotEl.LINMAP) },
             Triple("point", "Точки с координатами") { a.selectTool(Tool.POINT) },
             Triple("angle", "Угол") { a.selectTool(Tool.ANGLE) },
-        ))
-        section("Анализ · алгебра · ряды", listOf(
+            Triple("shapes", "Фигуры") { shapePicker(a) },
+            Triple("func", "Параметрическая кривая") { plot(a, PlotEl.PARAM) },
+            Triple("circle", "Полярная кривая r(θ)") { plot(a, PlotEl.POLAR) },
+        )
+        val calc = "Матанализ · алгебра · ряды" to listOf<Triple<String, String, () -> Unit>>(
+            Triple("graph", "График y = f(x)") { plot(a, PlotEl.FX) },
             Triple("series", "Ряд / последовательность") { series(a) },
             Triple("@∫", "Интеграл и касательная") { plot(a, PlotEl.FX) },
             Triple("@y'", "Поле направлений ОДУ") { plot(a, PlotEl.SLOPE) },
             Triple("sqrt", "Формула") { val c = cv.centerWorld(); text(a, c.x, c.y, null) },
             Triple("table", "Таблица значений f(x)") { valueTable(a) },
             Triple("sigma", "Справочник формул") { formulas(a) },
-        ))
-        section("Физика · связи · зависимости", listOf(
-            Triple("stamp", "Шаблоны: механика, схемы, оптика") { stampPicker(a); a.selectTool(Tool.STAMP) },
+        )
+        val phys = "Физика" to listOf<Triple<String, String, () -> Unit>>(
+            Triple("ground", "Готовые схемы: Атвуд, блоки…") { schemes(a) },
+            Triple("stamp", "Тела, опоры, блоки, схемы") { stampPicker(a) },
+            Triple("string", "Нить между телами") { a.selectTool(Tool.STRING) },
             Triple("@F⃗", "Векторное поле") { plot(a, PlotEl.VFIELD) },
             Triple("graph", "Данные опыта + МНК") { plot(a, PlotEl.DATA) },
             Triple("const", "Физические константы") { constants(a) },
             Triple("link", "Связь / зависимость") { a.selectTool(Tool.LINK) },
             Triple("@⚛", "Формулы физики") { formulas(a, 2) },
-        ))
+        )
+        val subj = mutableListOf<Pair<String, List<Triple<String, String, () -> Unit>>>>(calc, geo, phys)
+        val sec = a.prefs.section
+        if (sec in 0..2) subj.add(0, subj.removeAt(sec))
+        for ((t, items) in subj) section(t, items)
         section("Другое", listOf(
             Triple("image", "Изображение") { a.pickImage() },
             Triple("table", "Таблица") { table(a, null) },
@@ -1039,7 +1155,7 @@ object Dialogs {
                     isClickable = true
                     setOnClickListener {
                         a.canvas.stampKind = d.kind
-                        a.canvas.tool = Tool.STAMP
+                        a.selectTool(Tool.STAMP)
                         a.toast("${d.title}: коснитесь холста или растяните рамку")
                         dlg?.dismiss()
                     }
@@ -1051,6 +1167,107 @@ object Dialogs {
             col.addView(grid)
         }
         dlg = AlertDialog.Builder(a).setTitle("Шаблоны").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
+    }
+
+    // ================================================================== раздел, фигуры, схемы
+
+    /** Выбор раздела: от него зависят инструменты на панели и порядок в меню «+». */
+    fun sectionPicker(a: MainActivity, first: Boolean = false) {
+        val col = column(a, 16f)
+        var dlg: Dialog? = null
+        if (first) col.addView(Ui.text(a, "Выберите предмет — на панели останется только нужное. Сменить можно в любой момент кнопкой раздела вверху.", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dpi(a, 8f)) })
+        val icons = listOf("graph", "vector", "string", "pen")
+        Prefs.SECTIONS.forEachIndexed { i, name ->
+            val card = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.ripple(Ui.round(if (a.prefs.section == i) Ui.ACCENT_SOFT else Ui.CARD, Ui.dp(a, 16f)), Ui.dp(a, 16f))
+                setPadding(dpi(a, 14f), dpi(a, 12f), dpi(a, 14f), dpi(a, 12f))
+                isClickable = true
+                setOnClickListener { a.prefs.section = i; a.buildRail(); dlg?.dismiss() }
+            }
+            card.addView(IconView(a, icons[i], Ui.ACCENT, 0.75f), LinearLayout.LayoutParams(dpi(a, 40f), dpi(a, 40f)))
+            val tx = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 12f), 0, 0, 0) }
+            tx.addView(Ui.text(a, name, 17f, Ui.TEXT, true))
+            tx.addView(Ui.text(a, Prefs.SECTION_HINTS[i], 13f, Ui.MUTED))
+            card.addView(tx, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            col.addView(card, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(0, dpi(a, 4f), 0, dpi(a, 4f)) })
+        }
+        val b = AlertDialog.Builder(a).setTitle(if (first) "Чем будем заниматься?" else "Раздел").setView(scroll(a, col))
+        if (!first) b.setNegativeButton("Закрыть", null)
+        dlg = b.create()
+        if (first) dlg.setOnDismissListener { if (a.prefs.section < 0) { a.prefs.section = 3; a.buildRail() } }
+        dlg.show()
+    }
+
+    /** Значок фигуры для выбора. */
+    class ShapeIcon(ctx: Context, val mode: Int, val sel: Boolean) : View(ctx) {
+        override fun onDraw(c: Canvas) {
+            val d = resources.displayMetrics.density
+            val pad = 7 * d
+            val g = CanvasGfx(c, 1f)
+            if (mode == CanvasView.SHAPE_POLY) {
+                val p = GPath(); p.moveTo(pad, height - pad); p.lineTo(width * 0.35f, pad); p.lineTo(width - pad, height * 0.4f); p.lineTo(width * 0.7f, height - pad)
+                g.path(p, Ui.ACCENT, 2 * d)
+                for ((x, y) in listOf(pad to height - pad, width * 0.35f to pad, width - pad to height * 0.4f, width * 0.7f to height - pad)) g.circle(x, y, 2.4f * d, 0, 0f, Ui.ACCENT)
+                return
+            }
+            val pts = CanvasView.shapePts(mode, pad, pad, width - pad, height - pad)
+            val p = GPath(); p.moveTo(pts[0], pts[1]); var i = 2
+            while (i < pts.size) { p.lineTo(pts[i], pts[i + 1]); i += 2 }
+            p.close()
+            g.path(p, if (sel) Ui.ACCENT else Ui.TEXT, 2 * d, El.withAlpha(Ui.ACCENT, if (sel) 0.18f else 0.06f))
+        }
+    }
+
+    fun shapePicker(a: MainActivity) {
+        val col = column(a, 12f)
+        var dlg: Dialog? = null
+        val grid = GridLayout(a).apply { columnCount = 4 }
+        val order = listOf(0, 1, 9, 4, 2, 8, 3, 13, 5, 11, 10, 7, 12, CanvasView.SHAPE_POLY)
+        for (m in order) {
+            val tile = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = Ui.ripple(Ui.round(if (m == a.canvas.shapeMode) Ui.ACCENT_SOFT else Ui.CARD, Ui.dp(a, 12f)), Ui.dp(a, 12f))
+                isClickable = true
+                setOnClickListener { a.canvas.shapeMode = m; a.selectTool(Tool.SHAPE); a.canvas.host?.onStateChanged(); dlg?.dismiss() }
+            }
+            tile.addView(ShapeIcon(a, m, m == a.canvas.shapeMode), LinearLayout.LayoutParams(dpi(a, 56f), dpi(a, 48f)))
+            tile.addView(Ui.text(a, CanvasView.SHAPES[m], 11f, Ui.TEXT).apply { gravity = Gravity.CENTER; maxLines = 2 })
+            grid.addView(tile, GridLayout.LayoutParams().apply { width = dpi(a, 92f); height = dpi(a, 92f); setMargins(dpi(a, 3f), dpi(a, 3f), dpi(a, 3f), dpi(a, 3f)) })
+        }
+        col.addView(grid)
+        col.addView(Ui.text(a, "Растяните рамку пером. Правильные фигуры и квадрат сохраняют пропорции. Потом в «Выделении» вершины можно перетаскивать.", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 8f), 0, 0) })
+        dlg = AlertDialog.Builder(a).setTitle("Фигура").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
+    }
+
+    val SCHEMES = listOf(
+        "Машина Атвуда" to "Блок на потолке, два груза на нити",
+        "Брусок на столе + груз через блок" to "Блок на краю стола, нить огибает его",
+        "Два бруска, связанные нитью" to "На горизонтальной поверхности",
+        "Груз на нити под потолком" to "Простой подвес",
+    )
+
+    fun schemes(a: MainActivity) {
+        val col = column(a, 16f)
+        var dlg: Dialog? = null
+        val prev = listOf("pulley", "pulley_t", "block", "ceiling")
+        SCHEMES.forEachIndexed { i, (t, h) ->
+            val card = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = Ui.ripple(Ui.round(Ui.CARD, Ui.dp(a, 14f)), Ui.dp(a, 14f))
+                setPadding(dpi(a, 10f), dpi(a, 8f), dpi(a, 10f), dpi(a, 8f))
+                isClickable = true
+                setOnClickListener { dlg?.dismiss(); a.canvas.insertScheme(i) }
+            }
+            card.addView(StampPreview(a, prev[i]), LinearLayout.LayoutParams(dpi(a, 64f), dpi(a, 52f)))
+            val tx = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 10f), 0, 0, 0) }
+            tx.addView(Ui.text(a, t, 15f, Ui.TEXT, true)); tx.addView(Ui.text(a, h, 12f, Ui.MUTED))
+            card.addView(tx, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+            col.addView(card, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(0, dpi(a, 3f), 0, dpi(a, 3f)) })
+        }
+        col.addView(Ui.text(a, "Свою систему тоже легко собрать: поставьте тела и блоки, выберите «Нить» и коснитесь их по очереди. Нить идёт за телами при перемещении.", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 8f), 0, 0) })
+        dlg = AlertDialog.Builder(a).setTitle("Готовые схемы").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
     }
 
     // ================================================================== цвет и толщина

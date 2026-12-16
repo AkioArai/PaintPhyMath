@@ -212,4 +212,45 @@ object Ui {
     }
 
     fun frameLp(w: Int, h: Int, gravity: Int) = FrameLayout.LayoutParams(w, h, gravity)
+
+    /** Вертикальный разделитель для панелей. */
+    fun vsep(ctx: Context) = View(ctx).apply {
+        setBackgroundColor(0xFFE5E7EB.toInt())
+        layoutParams = LinearLayout.LayoutParams(dpi(ctx, 1f), dpi(ctx, 24f)).apply { setMargins(dpi(ctx, 4f), 0, dpi(ctx, 4f), 0) }
+    }
+
+    /** Удержание кнопки повторяет действие с ускорением (быстрая отмена). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    fun repeatOnHold(v: View, action: () -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) v.tooltipText = null
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        var delay = 300L
+        var fired = false
+        val run = object : Runnable {
+            override fun run() {
+                fired = true
+                action()
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                delay = (delay * 0.8).toLong().coerceAtLeast(60L)
+                h.postDelayed(this, delay)
+            }
+        }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { delay = 300L; fired = false; h.postDelayed(run, 480L) }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    h.removeCallbacks(run)
+                    if (fired) { fired = false; v.isPressed = false; return@setOnTouchListener true }
+                }
+            }
+            false
+        }
+    }
+}
+
+/** Подсказка: всплывает при удержании и при наведении стилуса (Android 8+). */
+fun <T : View> T.withHint(hint: String): T {
+    contentDescription = hint
+    if (android.os.Build.VERSION.SDK_INT >= 26) tooltipText = hint
+    return this
 }

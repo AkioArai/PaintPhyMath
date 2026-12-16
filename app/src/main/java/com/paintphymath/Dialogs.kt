@@ -149,6 +149,13 @@ object Dialogs {
         buildTabs(); buildPalette()
         col.addView(Ui.hscroll(a, tabs))
         col.addView(Ui.hscroll(a, palette))
+        val calc = Ui.wrapRow(a)
+        calc.addView(Ui.chip(a, "= Вычислить", false) {
+            val r = calcLine(input.text.toString())
+            if (r == null) a.toast("Не удалось вычислить последнюю строку") else { input.setText(r); input.setSelection(r.length) }
+        })
+        calc.addView(Ui.text(a, "пишите «2^10 + sin(pi/6)» или «\\frac{3}{4}\\cdot 8» и нажмите — ответ допишется", 12f, Ui.MUTED).apply { setPadding(dpi(a, 6f), 0, 0, 0) })
+        col.addView(calc)
         col.addView(Ui.labeled(a, "Размер", Ui.seek(a, 90, (size - 10).toInt()) { size = 10f + it; upd() }))
         col.addView(Ui.text(a, "Подсказка: -> → стрелка, <= ≤, != ≠, * → ·, перенос строки — новая строка.", 12f, Ui.MUTED))
         upd()
@@ -173,6 +180,34 @@ object Dialogs {
         d.show()
         input.requestFocus()
         input.setSelection(input.text.length)
+    }
+
+    /** Вычисляет последнюю строку (часть после последнего «=») и дописывает « = ответ». */
+    fun calcLine(src: String): String? {
+        val lines = src.trimEnd().split("\n").toMutableList()
+        if (lines.isEmpty()) return null
+        var last = lines.last().trimEnd()
+        if (last.endsWith("=")) last = last.dropLast(1).trimEnd()
+        val exprPart = last.substringAfterLast("=").trim()
+        val v = Expr.tryParse(latexToExpr(exprPart))?.eval(Expr.baseVars()) ?: return null
+        if (v.isNaN()) return null
+        val f = Lin.frac(v)
+        val dec = Expr.fmt(v, 6)
+        val ans = if (f.startsWith("\\frac") || f.startsWith("-\\frac")) "$f ≈ $dec" else dec
+        lines[lines.size - 1] = "$last = $ans"
+        return lines.joinToString("\n")
+    }
+
+    private fun latexToExpr(s0: String): String {
+        var s = s0
+        val frac = Regex("""\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}""")
+        repeat(4) { s = frac.replace(s) { "((" + it.groupValues[1] + ")/(" + it.groupValues[2] + "))" } }
+        s = Regex("""\\sqrt\[([^\]]*)\]\{([^{}]*)\}""").replace(s) { "((" + it.groupValues[2] + ")^(1/(" + it.groupValues[1] + ")))" }
+        s = Regex("""\\sqrt\{([^{}]*)\}""").replace(s) { "sqrt(" + it.groupValues[1] + ")" }
+        s = s.replace("\\cdot", "*").replace("\\times", "*").replace("·", "*").replace("×", "*").replace("÷", "/").replace(":", "/")
+            .replace("\\pi", "pi").replace("π", "pi").replace("\\left", "").replace("\\right", "").replace("−", "-")
+            .replace("{", "(").replace("}", ")").replace("\\", "")
+        return s
     }
 
     /** Вставка готовой формулы в центр экрана. */
@@ -1167,8 +1202,12 @@ object Dialogs {
         col.addView(Ui.header(a, "Порог для пассивных ручек"))
         col.addView(info)
         col.addView(Ui.seek(a, 120, p.palmSize.toInt()) { p.palmSize = max(4f, it.toFloat()); info.text = "Порог: ${p.palmSize.toInt()} px — касания меньше считаются пером" })
+        col.addView(Ui.header(a, "Рука"))
+        col.addView(Ui.switch(a, "Заблокировать холст: рука не двигает и не масштабирует", p.canvasLock) { p.canvasLock = it; a.canvas.host?.onStateChanged() })
+        col.addView(Ui.switch(a, "Игнорировать ладонь (крупные касания)", p.palmReject) { p.palmReject = it })
         col.addView(Ui.switch(a, "Один палец двигает холст", p.fingerPan) { p.fingerPan = it })
         col.addView(Ui.switch(a, "Касание 2 пальцами — отменить, 3 — повторить", p.gestureUndo) { p.gestureUndo = it })
+        col.addView(Ui.text(a, "Жест отмены выключен по умолчанию: рукой его легко задеть случайно. Отменять удобнее кнопкой пера (двойное нажатие) или кнопкой ↶ (удерживайте для быстрой отмены).", 12f, Ui.MUTED))
         col.addView(Ui.button(a, "Сбросить автоопределение стилуса") { p.stylusSeen = false; a.canvas.host?.onStateChanged(); a.toast("Сброшено") })
         AlertDialog.Builder(a).setTitle("Перо и рука").setView(scroll(a, col)).setPositiveButton("Готово") { _, _ -> a.canvas.host?.onStateChanged() }.show()
     }
@@ -1181,6 +1220,8 @@ object Dialogs {
         col.addView(Ui.button(a, "Режим ввода: " + Prefs.INPUT_MODES[p.inputMode].substringBefore(" (").substringBefore(":")) { inputMode(a) })
         col.addView(Ui.switch(a, "Сила нажатия (толщина линии)", p.pressure) { p.pressure = it })
         col.addView(Ui.switch(a, "Курсор при наведении пера", p.hoverCursor) { p.hoverCursor = it })
+        col.addView(Ui.switch(a, "Касание 2 пальцами — отменить (легко задеть рукой)", p.gestureUndo) { p.gestureUndo = it })
+        col.addView(Ui.switch(a, "Игнорировать ладонь (крупные касания)", p.palmReject) { p.palmReject = it })
         col.addView(Ui.labeled(a, "Стабилизация линии", Ui.seek(a, 4, p.smoothing) { p.smoothing = it }))
 
         col.addView(Ui.header(a, "КНОПКА НА РУЧКЕ"))
@@ -1212,6 +1253,7 @@ object Dialogs {
 
         col.addView(Ui.header(a, "РИСОВАНИЕ"))
         col.addView(Ui.switch(a, "Распознавать фигуры (задержите перо в конце штриха)", p.shapeRecog) { p.shapeRecog = it })
+        col.addView(Ui.switch(a, "Зачеркнуть зигзагом — стереть", p.scribbleErase) { p.scribbleErase = it })
         col.addView(Ui.switch(a, "Привязка к сетке и осям", p.snapGrid) { p.snapGrid = it })
         col.addView(Ui.switch(a, "Привязка к точкам объектов", p.snapObjects) { p.snapObjects = it })
         col.addView(Ui.switch(a, "Автоматические имена (A, B, C…, α, β…, a⃗, b⃗…)", p.autoName) { p.autoName = it })
@@ -1225,7 +1267,7 @@ object Dialogs {
         })
 
         col.addView(Ui.header(a, "ГОРЯЧИЕ КЛАВИШИ"))
-        col.addView(Ui.text(a, "Ctrl+Z / Ctrl+Y — отмена/повтор, Ctrl+D — дублировать, Del — удалить, P ручка, B карандаш, M маркер, E ластик, S выделение, L линейка, C окружность, R фигуры, T текст, X точка, A оси, H рука, +/− масштаб, 0 — показать всё.", 12f, Ui.MUTED))
+        col.addView(Ui.text(a, "Ctrl+Z / Ctrl+Y — отмена/повтор, Ctrl+C / X / V — копировать, вырезать, вставить (между холстами), Ctrl+D — дублировать, Del — удалить, P ручка, B карандаш, M маркер, E ластик, S выделение, L линейка, C окружность, R фигуры, T текст, X точка, A оси, +/− масштаб, 0 — показать всё.", 12f, Ui.MUTED))
         val ver = try { a.packageManager.getPackageInfo(a.packageName, 0).versionName } catch (e: Exception) { "" }
         col.addView(Ui.text(a, "PaintPhyMath $ver", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 12f), 0, 0) })
 

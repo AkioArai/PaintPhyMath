@@ -177,6 +177,15 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     val pxPerCm get() = resources.displayMetrics.xdpi / 2.54f
 
+    var protractorVisible = false
+        set(v) { field = v; if (v && pcx == 0f) { pcx = width / 2f; pcy = height * 0.62f; pAng = 0f }; invalidate(); host?.onStateChanged() }
+    private var pcx = 0f
+    private var pcy = 0f
+    private var pAng = 0f
+    private val pR get() = min(width, height) * 0.3f
+    private var rulerTarget = 4
+    private var arcStartAng = 0.0
+
     val selection = ArrayList<El>()
 
     fun clearSelection() {
@@ -205,6 +214,62 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private var navigating = false
 
     fun invalidateCache() { cacheValid = false; invalidate() }
+
+    // живой штрих рисуется инкрементально: каждый новый сегмент — один вызов drawLine
+    private var liveBmp: Bitmap? = null
+    private var liveCanvas: Canvas? = null
+    private var liveDrawn = 0
+    private var liveScale = 0f
+    private var liveTx = 0f
+    private var liveTy = 0f
+    private val livePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val liveComp = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private fun liveReset() {
+        val w = max(1, width); val h = max(1, height)
+        if (liveBmp?.width != w || liveBmp?.height != h) {
+            liveBmp?.recycle()
+            liveBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            liveCanvas = Canvas(liveBmp!!)
+        }
+        liveBmp!!.eraseColor(0)
+        liveDrawn = 0; liveScale = scale; liveTx = tx; liveTy = ty
+    }
+
+    private fun liveFlush(s: StrokeEl) {
+        if (liveBmp == null || liveScale != scale || liveTx != tx || liveTy != ty) liveReset()
+        val c = liveCanvas ?: return
+        livePaint.color = s.color or 0xFF000000.toInt()
+        if (s.n == 1 && liveDrawn == 0) {
+            livePaint.style = Paint.Style.FILL
+            c.drawCircle(sx(s.x(0)), sy(s.y(0)), max(if (s.kind == 2) s.width / 2 else s.radius(0), 0.6f) * scale, livePaint)
+            livePaint.style = Paint.Style.STROKE
+        }
+        for (i in max(1, liveDrawn) until s.n) {
+            val w = if (s.kind == 2) s.width else s.radius(i - 1) + s.radius(i)
+            livePaint.strokeWidth = max(w * scale, 1f)
+            c.drawLine(sx(s.x(i - 1)), sy(s.y(i - 1)), sx(s.x(i)), sy(s.y(i)), livePaint)
+        }
+        liveDrawn = s.n
+    }
+
+    /** Новый элемент дорисовывается поверх готового кэша — без полной перерисовки холста. */
+    private fun commitAppend(e: El) {
+        val simple = e is StrokeEl || e is LineEl || e is CircleEl || e is PolyEl
+        if (simple && cacheValid && cScale == scale && cTx == tx && cTy == ty && liveIds.isEmpty() && doc.els.lastOrNull() === e) {
+            val bmp = (if (e.layer == 0) markerBmp else mainBmp)
+            if (bmp != null) {
+                val c = Canvas(bmp)
+                c.translate(tx, ty); c.scale(scale, scale)
+                try { e.draw(CanvasGfx(c, scale), dctx) } catch (t: Throwable) {}
+                selection.retainAll { s -> doc.els.any { it === s } }
+                invalidate()
+                host?.onStateChanged()
+                return
+            }
+        }
+        contentChanged()
+    }
 
     /** Вызывается после любого изменения документа. */
     fun contentChanged() {
@@ -338,6 +403,13 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             Prefs.A_TEMP_MARKER -> if (hold) tempTool = Tool.MARKER else tool = if (tool == Tool.MARKER) prevTool else Tool.MARKER
             Prefs.A_TEMP_PAN -> if (hold) tempTool = Tool.HAND else tool = if (tool == Tool.HAND) prevTool else Tool.HAND
             Prefs.A_FIT -> fitAll()
+            Prefs.A_PROTRACTOR -> protractorVisible = !protractorVisible
+            Prefs.A_PASTE -> paste()
+            Prefs.A_LOCK -> {
+                prefs.canvasLock = !prefs.canvasLock
+                host?.toast(if (prefs.canvasLock) "Холст заблокирован от касаний рукой" else "Холст снова двигается пальцами")
+                host?.onStateChanged()
+            }
             else -> host?.onUiAction(a)
         }
         if (a != Prefs.A_NONE) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -402,6 +474,15 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val ctx = dctx
         if (liveIds.isNotEmpty()) for (e in doc.els) if (e.id in liveIds && e.layer == layer) try { e.draw(g, ctx) } catch (t: Throwable) {}
         val p = preview
+        val cs = curStroke
+        if (p != null && p === cs && p.layer == layer) {
+            canvas.restore()
+            liveFlush(cs)
+            val k = when (cs.kind) { 2 -> 0.38f; 1 -> 0.82f; else -> 1f }
+            liveComp.alpha = (Color.alpha(cs.color) * k).roundToInt().coerceIn(0, 255)
+            canvas.drawBitmap(liveBmp!!, 0f, 0f, liveComp)
+            return
+        }
         if (p != null && p.layer == layer) try { p.draw(g, ctx) } catch (t: Throwable) {}
         canvas.restore()
     }
@@ -480,6 +561,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     private fun drawScreenOverlays(canvas: Canvas) {
         val d = resources.displayMetrics.density
+        if (protractorVisible) drawProtractor(canvas)
         if (rulerVisible) drawRuler(canvas)
         // курсор наведения
         if (hovering && prefs.hoverCursor) {
@@ -554,12 +636,89 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         canvas.restore()
     }
 
+    private fun drawProtractor(canvas: Canvas) {
+        val d = resources.displayMetrics.density
+        val R = pR
+        canvas.save()
+        canvas.translate(pcx, pcy)
+        canvas.rotate(Math.toDegrees(pAng.toDouble()).toFloat())
+        val oval = RectF(-R, -R, R, R)
+        uiFill.color = Color.argb(140, 235, 238, 250)
+        canvas.drawArc(oval, 180f, 180f, true, uiFill)
+        uiStroke.color = Color.argb(200, 79, 70, 229); uiStroke.strokeWidth = 1.5f * d
+        canvas.drawArc(oval, 180f, 180f, true, uiStroke)
+        val inner = R - 46 * d
+        uiStroke.color = Color.argb(90, 79, 70, 229)
+        canvas.drawArc(RectF(-inner, -inner, inner, inner), 180f, 180f, false, uiStroke)
+        uiStroke.color = Color.argb(220, 40, 40, 60); uiStroke.strokeWidth = 1f * d
+        uiText.color = Color.argb(230, 40, 40, 60)
+        uiText.textAlign = Paint.Align.CENTER
+        uiText.textSize = 10.5f * d
+        for (deg in 0..180) {
+            val len = when { deg % 10 == 0 -> 16f * d; deg % 5 == 0 -> 11f * d; else -> 6f * d }
+            val a = Math.toRadians(180.0 + deg)
+            val c = cos(a).toFloat(); val sn = sin(a).toFloat()
+            canvas.drawLine(c * R, sn * R, c * (R - len), sn * (R - len), uiStroke)
+            if (deg % 10 == 0) {
+                val rr = R - 26 * d
+                canvas.drawText("$deg", c * rr, sn * rr + 4 * d, uiText)
+                val r2 = R - 39 * d
+                if (deg in 10..170) { uiText.color = Color.argb(150, 79, 70, 229); canvas.drawText("${180 - deg}", c * r2, sn * r2 + 4 * d, uiText); uiText.color = Color.argb(230, 40, 40, 60) }
+            }
+        }
+        uiFill.color = accent
+        canvas.drawCircle(0f, 0f, 3.5f * d, uiFill)
+        canvas.drawLine(0f, 0f, 0f, -14f * d, uiStroke)
+        uiText.textSize = 13f * d
+        uiText.textAlign = Paint.Align.LEFT
+        canvas.restore()
+    }
+
+    private fun protractorLocal(sx: Float, sy: Float): PointF {
+        val dx = sx - pcx; val dy = sy - pcy
+        val c = cos(-pAng); val s = sin(-pAng)
+        return PointF(dx * c - dy * s, dx * s + dy * c)
+    }
+
+    private fun protractorHit(sx: Float, sy: Float): Boolean {
+        val p = protractorLocal(sx, sy)
+        return p.y <= 10f && hypot(p.x, p.y) <= pR
+    }
+
+    /** 2 — дуга транспортира, 3 — его основание. */
+    private fun protractorLock(sx: Float, sy: Float): Int {
+        val p = protractorLocal(sx, sy)
+        val d = resources.displayMetrics.density
+        if (p.y <= 12f && abs(hypot(p.x, p.y) - pR) < 26f * d) return 2
+        if (abs(p.y) < 18f * d && abs(p.x) <= pR) return 3
+        return 0
+    }
+
+    private fun protractorProject(sx: Float, sy: Float, lock: Int): PointF {
+        val p = protractorLocal(sx, sy)
+        val q = if (lock == 2) {
+            val l = hypot(p.x, p.y).coerceAtLeast(1f)
+            PointF(p.x / l * pR, p.y / l * pR)
+        } else PointF(p.x.coerceIn(-pR, pR), 0f)
+        val c = cos(pAng); val s = sin(pAng)
+        return PointF(pcx + q.x * c - q.y * s, pcy + q.x * s + q.y * c)
+    }
+
+    private fun lockProject(sx: Float, sy: Float): PointF =
+        if (rulerLock == 2 || rulerLock == 3) protractorProject(sx, sy, rulerLock) else rulerProject(sx, sy, rulerLock)
+
+    private fun protractorAngleDeg(sx: Float, sy: Float): Double {
+        val p = protractorLocal(sx, sy)
+        return Math.toDegrees(atan2(-p.y.toDouble(), -p.x.toDouble()))
+    }
+
     // ------------------------------------------------------------------ ввод: роли указателей
 
     private val ROLE_PEN = 1
     private val ROLE_NAV = 2
     private val ROLE_IGNORE = 3
     private val ROLE_RULER = 4
+    private val ROLE_PROTRACTOR = 5
     private val roles = HashMap<Int, Int>()
     private var penId = -1
     private var penIsStylus = false
@@ -569,8 +728,11 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private var navPrevCx = 0f
     private var navPrevCy = 0f
     private var tapStart = 0L
+    private var tapSecondDown = 0L
     private var tapMaxFingers = 0
     private var tapMoved = false
+    /** В текущем жесте была ладонь — все остальные касания пальцами игнорируются до отрыва всех пальцев. */
+    private var palmGesture = false
     private val rulerPts = HashMap<Int, PointF>()
     var lastTouchMajor = 0f; private set
 
@@ -597,12 +759,16 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         if (isStylusType(tt)) { stylusDetected(); return ROLE_PEN }
         if (tt == MotionEvent.TOOL_TYPE_MOUSE) return ROLE_PEN
         lastTouchMajor = e.getTouchMajor(idx)
-        // ладонь: касание во время работы стилуса или сразу после наведения
+        val mode = effectiveInputMode()
+        // ладонь: касание во время работы стилуса или сразу после наведения/отрыва пера
         val now = SystemClock.uptimeMillis()
-        if ((penId != -1 && penIsStylus) || now - lastStylusTime < 350) return ROLE_IGNORE
+        if (palmGesture) return ROLE_IGNORE
+        if ((penId != -1 && penIsStylus) || now - lastStylusTime < 500) { palmGesture = mode != 3; return ROLE_IGNORE }
+        if (mode != 3 && prefs.palmReject && isPalm(e, idx)) { palmGesture = true; return ROLE_IGNORE }
         if (rulerVisible && rulerHit(e.getX(idx), e.getY(idx)) && penId == -1) return ROLE_RULER
-        return when (effectiveInputMode()) {
-            1 -> ROLE_NAV
+        if (protractorVisible && protractorHit(e.getX(idx), e.getY(idx)) && penId == -1) return ROLE_PROTRACTOR
+        return when (mode) {
+            1 -> if (prefs.canvasLock) ROLE_IGNORE else ROLE_NAV
             2 -> {
                 val sz = lastTouchMajor
                 when {
@@ -611,8 +777,16 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                     else -> ROLE_NAV
                 }
             }
-            else -> if (navPts.isEmpty() && penId == -1) ROLE_PEN else ROLE_NAV
+            else -> if (navPts.isEmpty() && penId == -1) ROLE_PEN else if (prefs.canvasLock) ROLE_IGNORE else ROLE_NAV
         }
+    }
+
+    /** Крупное пятно касания — ладонь или ребро ладони. */
+    private fun isPalm(e: MotionEvent, idx: Int): Boolean {
+        val d = resources.displayMetrics.density
+        val major = e.getTouchMajor(idx)
+        val limit = max(prefs.palmSize * 4f, 90f * d)
+        return major > limit
     }
 
     private fun handleButtons(e: MotionEvent) {
@@ -669,7 +843,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private fun pointerDown(e: MotionEvent, idx: Int) {
         val id = e.getPointerId(idx)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-            tapStart = SystemClock.uptimeMillis(); tapMaxFingers = 0; tapMoved = false
+            tapStart = SystemClock.uptimeMillis(); tapSecondDown = 0L; tapMaxFingers = 0; tapMoved = false; palmGesture = false
         }
         var role = classify(e, idx)
         val tt = e.getToolType(idx)
@@ -691,6 +865,10 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             }
         }
         roles[id] = role
+        if (role == ROLE_IGNORE && palmGesture && navPts.isNotEmpty()) {
+            for (k in navPts.keys) roles[k] = ROLE_IGNORE
+            navPts.clear(); endNav()
+        }
         when (role) {
             ROLE_PEN -> {
                 penId = id
@@ -702,11 +880,13 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             }
             ROLE_NAV -> {
                 navPts[id] = PointF(e.getX(idx), e.getY(idx))
+                if (navPts.size == 2 && tapSecondDown == 0L) tapSecondDown = SystemClock.uptimeMillis()
                 tapMaxFingers = max(tapMaxFingers, navPts.size)
                 resetNav()
             }
-            ROLE_RULER -> {
+            ROLE_RULER, ROLE_PROTRACTOR -> {
                 rulerPts[id] = PointF(e.getX(idx), e.getY(idx))
+                rulerTarget = role
             }
         }
     }
@@ -751,7 +931,17 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             val old = ids.map { PointF(rulerPts[it]!!.x, rulerPts[it]!!.y) }
             for (k in ids) { val i = e.findPointerIndex(k); if (i >= 0) rulerPts[k]!!.set(e.getX(i), e.getY(i)) }
             val nw = ids.map { rulerPts[it]!! }
-            if (ids.size == 1) {
+            if (rulerTarget == ROLE_PROTRACTOR) {
+                if (ids.size == 1) { pcx += nw[0].x - old[0].x; pcy += nw[0].y - old[0].y }
+                else {
+                    val oa = atan2(old[1].y - old[0].y, old[1].x - old[0].x)
+                    val na = atan2(nw[1].y - nw[0].y, nw[1].x - nw[0].x)
+                    pcx += (nw[0].x + nw[1].x - old[0].x - old[1].x) / 2; pcy += (nw[0].y + nw[1].y - old[0].y - old[1].y) / 2
+                    pAng += na - oa
+                    val deg = Math.toDegrees(pAng.toDouble()); val sn = Math.round(deg / 45.0) * 45.0
+                    if (abs(deg - sn) < 1.2) pAng = Math.toRadians(sn).toFloat()
+                }
+            } else if (ids.size == 1) {
                 rcx += nw[0].x - old[0].x; rcy += nw[0].y - old[0].y
             } else if (ids.size >= 2) {
                 val oc = PointF((old[0].x + old[1].x) / 2, (old[0].y + old[1].y) / 2)
@@ -783,14 +973,18 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             ROLE_NAV -> {
                 navPts.remove(id)
                 if (navPts.isEmpty()) {
-                    val dt = SystemClock.uptimeMillis() - tapStart
-                    if (!tapMoved && dt < 280 && prefs.gestureUndo) {
-                        if (tapMaxFingers == 2) undo() else if (tapMaxFingers == 3) redo()
+                    val now = SystemClock.uptimeMillis()
+                    val dt = now - tapStart
+                    // строгий жест: пальцы касаются почти одновременно, быстро и без сдвига, и не сразу после пера
+                    if (prefs.gestureUndo && !tapMoved && !palmGesture && dt < 260 && tapSecondDown != 0L &&
+                        tapSecondDown - tapStart < 120 && now - lastStylusTime > 1200) {
+                        if (tapMaxFingers == 2) { undo(); host?.toast("Отменено (касание двумя пальцами)") }
+                        else if (tapMaxFingers == 3) redo()
                     }
                     endNav()
                 } else resetNav()
             }
-            ROLE_RULER -> rulerPts.remove(id)
+            ROLE_RULER, ROLE_PROTRACTOR -> rulerPts.remove(id)
         }
         if (e.actionMasked == MotionEvent.ACTION_UP) { roles.clear(); navPts.clear(); rulerPts.clear(); if (navigating) endNav() }
     }
@@ -805,6 +999,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     }
 
     private fun navUpdate() {
+        if (prefs.canvasLock) return
         if (navPts.size == 1 && !prefs.fingerPan && effectiveInputMode() != 3) return
         var cx = 0f; var cy = 0f
         for (p in navPts.values) { cx += p.x; cy += p.y }
@@ -987,11 +1182,14 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                         if (abs(lp.y + rThick / 2) < 40f) rulerLock = -1
                         else if (abs(lp.y - rThick / 2) < 40f) rulerLock = 1
                     }
-                    if (rulerLock != 0) { val q = rulerProject(sxp, syp, rulerLock); px = wx(q.x); py = wy(q.y) }
                 }
+                if (rulerLock == 0 && protractorVisible) rulerLock = protractorLock(sxp, syp)
+                if (rulerLock != 0) { val q = lockProject(sxp, syp); px = wx(q.x); py = wy(q.y) }
+                if (rulerLock == 2) arcStartAng = protractorAngleDeg(sxp, syp)
                 s.add(px, py, p)
                 smooth.set(px, py)
                 curStroke = s; preview = s; recognized = null
+                liveReset()
                 stillPos.set(x, y)
                 if (prefs.shapeRecog && rulerLock == 0) { handler.removeCallbacks(recogRun); handler.postDelayed(recogRun, 650) }
             }
@@ -1038,7 +1236,14 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 if (rec != null) { adjustRecognized(rec, x, y); invalidate(); return }
                 val s = curStroke ?: return
                 var nx = x; var ny = y
-                if (rulerLock != 0) { val q = rulerProject(sxp, syp, rulerLock); nx = wx(q.x); ny = wy(q.y) }
+                if (rulerLock != 0) {
+                    val q = lockProject(sxp, syp); nx = wx(q.x); ny = wy(q.y)
+                    if (rulerLock == 2) hud = "∠ ${Expr.fmt(abs(protractorAngleDeg(sxp, syp) - arcStartAng), 1)}°"
+                    else if (rulerLock == 3 || rulerLock == -1 || rulerLock == 1) {
+                        val s0 = s.x(0) to s.y(0)
+                        hud = lenText(Geo.dist(s0.first, s0.second, nx, ny), s0.first, s0.second, nx, ny)
+                    }
+                }
                 else {
                     val k = when (prefs.smoothing) { 0 -> 1f; 1 -> 0.75f; 2 -> 0.55f; 3 -> 0.38f; else -> 0.25f }
                     nx = smooth.x + (x - smooth.x) * k
@@ -1118,10 +1323,13 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         when (val t = activeTool) {
             Tool.PEN, Tool.PENCIL, Tool.MARKER -> {
                 val rec = recognized
-                if (rec != null) { doc.add(rec) }
-                else curStroke?.let { if (it.n > 0) doc.add(it) }
+                val st = curStroke
                 curStroke = null; preview = null; recognized = null
-                contentChanged()
+                if (rec != null) { doc.add(rec); commitAppend(rec) }
+                else if (st != null && st.n > 0) {
+                    if (t != Tool.MARKER && prefs.scribbleErase && rulerLock == 0 && scribbleErase(st)) { invalidate(); return }
+                    doc.add(st); commitAppend(st)
+                } else invalidate()
             }
             Tool.ERASER -> { opTx?.commit(); opTx = null; contentChanged() }
             Tool.SELECT -> selectUp(x, y)
@@ -1139,7 +1347,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                             l.label += " = (${Expr.fmt((b.x - a.x).toDouble(), 2)}; ${Expr.fmt((b.y - a.y).toDouble(), 2)})"
                         }
                     }
-                    doc.add(l); contentChanged()
+                    doc.add(l); commitAppend(l)
                 }
             }
             Tool.CIRCLE -> {
@@ -1150,7 +1358,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                     val (u, n) = unitAt(c.cx, c.cy, c.cx + c.rx, c.cy)
                     c.unit = u; c.unitName = n; c.showRadius = circleShowRadius && c.isCircle
                     if (shapeFill) c.fill = El.withAlpha(c.color, 0.15f)
-                    doc.add(c); contentChanged()
+                    doc.add(c); commitAppend(c)
                 }
             }
             Tool.SHAPE -> {
@@ -1158,7 +1366,8 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 val e = snap(x, y)
                 preview = null
                 if (Geo.dist(dragStart.x, dragStart.y, e.x, e.y) * scale > 8f) {
-                    doc.add(makeShape(dragStart.x, dragStart.y, e.x, e.y, true)); contentChanged()
+                    val sh = makeShape(dragStart.x, dragStart.y, e.x, e.y, true)
+                    doc.add(sh); commitAppend(sh)
                 }
             }
             Tool.TEXT -> {
@@ -1603,6 +1812,95 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         invalidate()
     }
 
+    // ------------------------------------------------------------------ зачёркивание = стирание
+
+    /** Зигзаг поверх объектов стирает их (как в современных планшетных блокнотах). */
+    private fun scribbleErase(s: StrokeEl): Boolean {
+        if (s.n < 14) return false
+        val b = s.bounds(dctx)
+        val diag = hypot(b.width(), b.height())
+        if (diag * scale < 24f) return false
+        var len = 0f
+        for (i in 1 until s.n) len += Geo.dist(s.x(i - 1), s.y(i - 1), s.x(i), s.y(i))
+        if (len < diag * 3.2f) return false
+        // точки через равные промежутки, считаем развороты (> ~125°)
+        val step = max(diag / 14f, 2f / scale)
+        val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+        xs.add(s.x(0)); ys.add(s.y(0))
+        for (i in 1 until s.n) if (Geo.dist(xs.last(), ys.last(), s.x(i), s.y(i)) >= step) { xs.add(s.x(i)); ys.add(s.y(i)) }
+        if (xs.size < 5) return false
+        var reversals = 0
+        for (i in 1 until xs.size - 1) {
+            val ax = xs[i] - xs[i - 1]; val ay = ys[i] - ys[i - 1]
+            val bx = xs[i + 1] - xs[i]; val by = ys[i + 1] - ys[i]
+            val l1 = hypot(ax, ay); val l2 = hypot(bx, by)
+            if (l1 < 1e-3f || l2 < 1e-3f) continue
+            if ((ax * bx + ay * by) / (l1 * l2) < -0.55f) reversals++
+        }
+        if (reversals < 4) return false
+        val ctx = dctx
+        val area = RectF(b); area.inset(-b.width() * 0.08f, -b.height() * 0.08f)
+        val targets = doc.els.filter { e ->
+            if (e is AxesEl || e is PlotEl) return@filter false
+            val eb = try { e.bounds(ctx) } catch (t: Throwable) { return@filter false }
+            if (!area.contains(eb.centerX(), eb.centerY())) return@filter false
+            // зачёркивание должно накрывать заметную часть объекта
+            val ov = RectF()
+            if (!ov.setIntersect(eb, area)) return@filter false
+            val ea = max(eb.width(), 1f) * max(eb.height(), 1f)
+            if (max(ov.width(), 1f) * max(ov.height(), 1f) < ea * 0.45f) return@filter false
+            var hits = 0
+            val tol = max(s.width, 4f / scale)
+            for (i in xs.indices) if (e.hit(xs[i], ys[i], tol, ctx)) { hits++; if (hits >= 2) break }
+            hits >= 2 || (hits >= 1 && eb.width() * scale < 30f && eb.height() * scale < 30f)
+        }
+        if (targets.isEmpty()) return false
+        doc.remove(targets)
+        selection.removeAll(targets.toSet())
+        contentChanged()
+        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        host?.toast("Стёрто зачёркиванием (${targets.size}) · отменить — ↶")
+        return true
+    }
+
+    // ------------------------------------------------------------------ буфер обмена объектов
+
+    fun copySelection(cut: Boolean = false) {
+        if (selection.isEmpty()) { host?.toast("Сначала выделите объекты"); return }
+        val arr = org.json.JSONArray()
+        val ids = selection.map { it.id }.toSet()
+        // связи между выделенными объектами копируются вместе с ними
+        val extra = doc.els.filter { it is LinkEl && it.from in ids && it.to in ids && it.id !in ids }
+        for (e in selection + extra) arr.put(e.toJson())
+        clipboard = arr.toString()
+        if (cut) deleteSelection()
+        host?.toast(if (cut) "Вырезано: ${arr.length()}" else "Скопировано: ${arr.length()} — можно вставить и в другой холст")
+        host?.onStateChanged()
+    }
+
+    fun paste() {
+        val src = clipboard ?: run { host?.toast("Буфер пуст"); return }
+        val arr = try { org.json.JSONArray(src) } catch (e: Exception) { return }
+        val orig = ArrayList<El>()
+        for (i in 0 until arr.length()) El.fromJson(arr.getJSONObject(i))?.let { orig.add(it) }
+        if (orig.isEmpty()) return
+        val map = HashMap<Long, Long>()
+        val copies = orig.map { e -> e.copy(true).also { map[e.id] = it.id } }
+        val tmp = Doc(); tmp.els.addAll(copies)
+        val r = tmp.contentBounds(DrawCtx(tmp), null) ?: RectF()
+        val c = centerWorld()
+        val m = Matrix().apply { setTranslate(c.x - r.centerX(), c.y - r.centerY()) }
+        for (e in copies) {
+            if (e is PlotEl) map[e.axesId]?.let { e.axesId = it }
+            if (e is LinkEl) { map[e.from]?.let { e.from = it }; map[e.to]?.let { e.to = it } }
+            if (e.movable) e.transform(m)
+        }
+        doc.add(copies)
+        selection.clear(); selection.addAll(copies)
+        if (tool != Tool.SELECT) { prevTool = tool; tool = Tool.SELECT }
+        contentChanged()
+    }
+
     // ------------------------------------------------------------------ операции над выделением
 
     fun deleteSelection() {
@@ -1700,6 +1998,8 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     }
 
     companion object {
+        /** Буфер объектов общий для всех холстов. */
+        var clipboard: String? = null
         const val MIN_SCALE = 0.08f
         const val MAX_SCALE = 12f
     }

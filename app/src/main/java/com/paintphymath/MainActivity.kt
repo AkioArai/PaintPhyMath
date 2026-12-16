@@ -42,6 +42,9 @@ class MainActivity : Activity(), CanvasView.Host {
     private lateinit var undoBtn: IconView
     private lateinit var redoBtn: IconView
     private lateinit var rulerBtn: IconView
+    private lateinit var protBtn: IconView
+    private lateinit var actionBar: LinearLayout
+    private lateinit var lockChip: TextView
     private lateinit var railScroll: ScrollView
     private lateinit var rail: LinearLayout
     private lateinit var optionsHolder: FrameLayout
@@ -107,7 +110,7 @@ class MainActivity : Activity(), CanvasView.Host {
         if (!d.dirty && !withThumb) return
         if (d.els.isEmpty() && !d.dirty) return
         try {
-            store.save(d, if (withThumb || d.dirty) canvas.thumbnail() else null)
+            if (withThumb) store.save(d, canvas.thumbnail()) else store.saveAsync(d)
         } catch (e: Exception) {
             toast("Не удалось сохранить: ${e.message}")
         }
@@ -125,57 +128,74 @@ class MainActivity : Activity(), CanvasView.Host {
         canvas.host = this
         root.addView(canvas, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
-        // верхняя панель
+        // верхние «острова»: слева — холст, справа — действия
+        val fg = Ui.TEXT
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.BAR)
+            background = Ui.round(Color.WHITE, dp(26f))
             elevation = dp(6f)
-            setPadding(dpi(6f), 0, dpi(6f), 0)
+            setPadding(dpi(4f), 0, dpi(4f), 0)
         }
-        val white = Color.WHITE
-        topBar.addView(Ui.iconButton(this, "folder", white) { showDocs() })
-        titleView = Ui.text(this, "", 16f, white, true).apply {
-            setPadding(dpi(8f), 0, dpi(8f), 0)
+        topBar.addView(Ui.iconButton(this, "folder", fg) { showDocs() }.withHint("Мои холсты"))
+        titleView = Ui.text(this, "", 15f, fg, true).apply {
+            setPadding(dpi(4f), 0, dpi(12f), 0)
             maxLines = 1
+            maxWidth = dpi(240f)
             ellipsize = android.text.TextUtils.TruncateAt.END
             setOnClickListener { renameDoc() }
         }
-        topBar.addView(titleView, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        undoBtn = Ui.iconButton(this, "undo", white) { canvas.undo() }
-        redoBtn = Ui.iconButton(this, "redo", white) { canvas.redo() }
-        topBar.addView(undoBtn); topBar.addView(redoBtn)
-        topBar.addView(View(this).apply { setBackgroundColor(0x33FFFFFF) }, LinearLayout.LayoutParams(dpi(1f), dpi(26f)).apply { setMargins(dpi(6f), 0, dpi(6f), 0) })
-        topBar.addView(Ui.iconButton(this, "plus", white, 44f, Ui.ACCENT) { Dialogs.insertMenu(this) })
-        rulerBtn = Ui.iconButton(this, "ruler", white) { canvas.rulerVisible = !canvas.rulerVisible }
-        topBar.addView(rulerBtn)
-        topBar.addView(Ui.iconButton(this, "paper", white) { Dialogs.paper(this) })
-        topBar.addView(Ui.iconButton(this, "export", white) { Dialogs.export(this) })
-        topBar.addView(Ui.iconButton(this, "fullscreen", white) { toggleUi() })
-        topBar.addView(Ui.iconButton(this, "settings", white) { Dialogs.settings(this) })
-        root.addView(topBar, FrameLayout.LayoutParams(Ui.MATCH, dpi(54f), Gravity.TOP))
+        topBar.addView(titleView)
+        root.addView(topBar, FrameLayout.LayoutParams(Ui.WRAP, dpi(52f), Gravity.TOP or Gravity.START).apply { setMargins(dpi(10f), dpi(10f), 0, 0) })
 
-        // панель инструментов
+        actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.round(Color.WHITE, dp(26f))
+            elevation = dp(6f)
+            setPadding(dpi(4f), 0, dpi(4f), 0)
+        }
+        undoBtn = Ui.iconButton(this, "undo", fg) { canvas.undo() }.withHint("Отменить (удерживайте — быстро)")
+        redoBtn = Ui.iconButton(this, "redo", fg) { canvas.redo() }.withHint("Повторить")
+        Ui.repeatOnHold(undoBtn) { canvas.undo() }
+        Ui.repeatOnHold(redoBtn) { canvas.redo() }
+        actionBar.addView(undoBtn); actionBar.addView(redoBtn)
+        actionBar.addView(Ui.vsep(this))
+        actionBar.addView(Ui.iconButton(this, "plus", Color.WHITE, 42f, Ui.ACCENT) { Dialogs.insertMenu(this) }.withHint("Вставить: графики, формулы, физика…"))
+        rulerBtn = Ui.iconButton(this, "ruler", fg) { canvas.rulerVisible = !canvas.rulerVisible }.withHint("Линейка")
+        protBtn = Ui.iconButton(this, "protractor", fg) { canvas.protractorVisible = !canvas.protractorVisible }.withHint("Транспортир")
+        actionBar.addView(rulerBtn); actionBar.addView(protBtn)
+        actionBar.addView(Ui.iconButton(this, "export", fg) { Dialogs.export(this) }.withHint("Сохранить SVG / PNG / PDF"))
+        actionBar.addView(Ui.iconButton(this, "more", fg) { moreMenu() }.withHint("Ещё"))
+        root.addView(actionBar, FrameLayout.LayoutParams(Ui.WRAP, dpi(52f), Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(10f), dpi(10f), 0) })
+
+        // панель инструментов: рисование · построения · математика и физика
         rail = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dpi(4f), dpi(6f), dpi(4f), dpi(6f))
+            setPadding(dpi(5f), dpi(7f), dpi(5f), dpi(7f))
         }
-        for (t in Tool.values()) {
-            val b = Ui.iconButton(this, t.icon, Ui.TEXT, 46f) { selectTool(t) }
-            b.contentDescription = t.title
-            b.setOnLongClickListener { toast(t.title); true }
-            rail.addView(b, LinearLayout.LayoutParams(dpi(46f), dpi(46f)).apply { setMargins(0, dpi(1f), 0, dpi(1f)) })
-            toolButtons[t] = b
+        val groups = listOf(
+            listOf(Tool.PEN, Tool.PENCIL, Tool.MARKER, Tool.ERASER, Tool.SELECT),
+            listOf(Tool.LINE, Tool.CIRCLE, Tool.SHAPE, Tool.TEXT),
+            listOf(Tool.POINT, Tool.ANGLE, Tool.AXES, Tool.LINK, Tool.STAMP, Tool.LASER),
+        )
+        groups.forEachIndexed { gi, g ->
+            if (gi > 0) rail.addView(View(this).apply { setBackgroundColor(0xFFE5E7EB.toInt()) }, LinearLayout.LayoutParams(dpi(26f), dpi(1f)).apply { setMargins(0, dpi(5f), 0, dpi(5f)) })
+            for (t in g) {
+                val b = Ui.iconButton(this, t.icon, Ui.TEXT, 44f) { selectTool(t) }.withHint(t.title)
+                rail.addView(b, LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { setMargins(0, dpi(1f), 0, dpi(1f)) })
+                toolButtons[t] = b
+            }
         }
         railScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            background = Ui.round(Color.WHITE, dp(26f))
+            background = Ui.round(Color.WHITE, dp(27f))
             elevation = dp(8f)
             addView(rail)
         }
-        root.addView(railScroll, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START or Gravity.TOP).apply {
-            setMargins(dpi(10f), dpi(66f), dpi(10f), dpi(60f))
+        root.addView(railScroll, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            setMargins(dpi(10f), dpi(72f), dpi(10f), dpi(60f))
         })
 
         // контекстная панель параметров
@@ -189,8 +209,8 @@ class MainActivity : Activity(), CanvasView.Host {
             elevation = dp(6f)
             addView(Ui.hscroll(this@MainActivity, options))
         }
-        root.addView(optionsHolder, FrameLayout.LayoutParams(Ui.WRAP, dpi(52f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            setMargins(dpi(76f), dpi(64f), dpi(12f), 0)
+        root.addView(optionsHolder, FrameLayout.LayoutParams(Ui.WRAP, dpi(50f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dpi(76f), dpi(70f), dpi(12f), 0)
         })
 
         // панель действий с выделением
@@ -207,7 +227,9 @@ class MainActivity : Activity(), CanvasView.Host {
         selBar.addView(Ui.iconButton(this, "palette", w) { Dialogs.colorPicker(this, canvas.selection.firstOrNull()?.color ?: Color.BLACK) { c -> canvas.recolorSelection(c) } })
         selBar.addView(Ui.iconButton(this, "@A⁻", w) { canvas.rewidthSelection(0.8f) })
         selBar.addView(Ui.iconButton(this, "@A⁺", w) { canvas.rewidthSelection(1.25f) })
-        selBar.addView(Ui.iconButton(this, "copy", w) { canvas.duplicateSelection() })
+        selBar.addView(Ui.iconButton(this, "copy", w) { canvas.duplicateSelection() }.withHint("Дублировать"))
+        selBar.addView(Ui.iconButton(this, "clipboard", w) { canvas.copySelection() }.withHint("Копировать (в любой холст)"))
+        selBar.addView(Ui.iconButton(this, "cut", w) { canvas.copySelection(true) }.withHint("Вырезать"))
         selBar.addView(Ui.iconButton(this, "up", w) { canvas.reorderSelection(true) })
         selBar.addView(Ui.iconButton(this, "down", w) { canvas.reorderSelection(false) })
         selBar.addView(Ui.iconButton(this, "link", w) { linkSelection() })
@@ -225,7 +247,15 @@ class MainActivity : Activity(), CanvasView.Host {
             elevation = dp(4f)
             setOnClickListener { Dialogs.inputMode(this@MainActivity) }
         }
-        root.addView(statusChip, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dpi(12f), 0, 0, dpi(14f)) })
+        lockChip = Ui.text(this, "", 12f, Color.WHITE, true).apply {
+            setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f))
+            elevation = dp(4f)
+            setOnClickListener { canvas.performAction(Prefs.A_LOCK, false) }
+        }
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        chips.addView(statusChip)
+        chips.addView(lockChip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { setMargins(dpi(8f), 0, 0, 0) })
+        root.addView(chips, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dpi(12f), 0, 0, dpi(14f)) })
         zoomChip = Ui.text(this, "100%", 12f, Color.WHITE, true).apply {
             background = Ui.ripple(Ui.round(0xE6232342.toInt(), dp(16f)), dp(16f))
             setPadding(dpi(12f), dpi(7f), dpi(12f), dpi(7f))
@@ -240,19 +270,32 @@ class MainActivity : Activity(), CanvasView.Host {
 
     fun applyHandedness() {
         val lp = railScroll.layoutParams as FrameLayout.LayoutParams
-        lp.gravity = (if (prefs.leftHanded) Gravity.END else Gravity.START) or Gravity.TOP
+        lp.gravity = (if (prefs.leftHanded) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
         railScroll.layoutParams = lp
         val olp = optionsHolder.layoutParams as FrameLayout.LayoutParams
-        if (prefs.leftHanded) olp.setMargins(dpi(12f), dpi(64f), dpi(76f), 0) else olp.setMargins(dpi(76f), dpi(64f), dpi(12f), 0)
+        if (prefs.leftHanded) olp.setMargins(dpi(12f), dpi(70f), dpi(76f), 0) else olp.setMargins(dpi(76f), dpi(70f), dpi(12f), 0)
         optionsHolder.layoutParams = olp
     }
 
     private fun toggleUi() {
         uiHidden = !uiHidden
         val v = if (uiHidden) View.GONE else View.VISIBLE
-        topBar.visibility = v; railScroll.visibility = v; optionsHolder.visibility = v
+        topBar.visibility = v; actionBar.visibility = v; railScroll.visibility = v; optionsHolder.visibility = v
         if (uiHidden) toast("Панели скрыты. Нажмите ⤢ в углу или кнопку пера, чтобы вернуть")
         zoomChip.text = if (uiHidden) "⤢ Панели" else zoomText()
+    }
+
+    private fun moreMenu() {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (CanvasView.clipboard != null) items.add("Вставить скопированное" to { canvas.paste() })
+        items.add("Бумага и фон" to { Dialogs.paper(this) })
+        items.add("Перо, рука и защита от ладони" to { Dialogs.inputMode(this) })
+        items.add((if (prefs.canvasLock) "Разблокировать холст" else "Заблокировать холст от руки") to { canvas.performAction(Prefs.A_LOCK, false) })
+        items.add("Скрыть панели (режим фокуса)" to { toggleUi() })
+        items.add("Показать всё" to { canvas.fitAll() })
+        items.add("Новый холст" to { newDoc() })
+        items.add("Настройки" to { Dialogs.settings(this) })
+        AlertDialog.Builder(this).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
     }
 
     private fun zoomText() = "${(canvas.scale * 100).toInt()}%"
@@ -284,14 +327,22 @@ class MainActivity : Activity(), CanvasView.Host {
         for ((t, b) in toolButtons) {
             val sel = t == active
             b.tint = if (sel) Color.WHITE else Ui.TEXT
-            b.background = Ui.ripple(if (sel) Ui.round(if (canvas.tempTool == t) 0xFFEC4899.toInt() else Ui.ACCENT, dp(23f)) else null, dp(23f))
+            val pill = if (!sel) null else if (t == Tool.PEN || t == Tool.PENCIL || t == Tool.MARKER) Ui.round(Ui.ACCENT, dp(14f), dpi(3f), canvas.colorOf(t) or 0xFF000000.toInt())
+                else Ui.round(if (canvas.tempTool == t) 0xFFEC4899.toInt() else Ui.ACCENT, dp(14f))
+            b.background = Ui.ripple(pill, dp(14f))
             b.invalidate()
         }
         undoBtn.alpha = if (canvas.doc.canUndo) 1f else 0.35f
         redoBtn.alpha = if (canvas.doc.canRedo) 1f else 0.35f
-        rulerBtn.background = Ui.ripple(if (canvas.rulerVisible) Ui.round(Ui.BAR2, dp(22f)) else null, dp(22f), 0x44FFFFFF)
-        rulerBtn.tint = if (canvas.rulerVisible) 0xFFA5B4FC.toInt() else Color.WHITE
-        rulerBtn.invalidate()
+        for ((b, on) in listOf(rulerBtn to canvas.rulerVisible, protBtn to canvas.protractorVisible)) {
+            b.background = Ui.ripple(if (on) Ui.round(Ui.ACCENT_SOFT, dp(22f)) else null, dp(22f))
+            b.tint = if (on) Ui.ACCENT else Ui.TEXT
+            b.invalidate()
+        }
+        val locked = prefs.canvasLock
+        lockChip.text = if (locked) "🔒 Холст закреплён" else "🔓"
+        lockChip.background = Ui.ripple(Ui.round(if (locked) 0xF0DC2626.toInt() else 0xE6232342.toInt(), dp(16f)), dp(16f))
+        lockChip.visibility = if (uiHidden) View.GONE else View.VISIBLE
         selBar.visibility = if (canvas.selection.isNotEmpty() && !uiHidden) View.VISIBLE else View.GONE
         statusChip.text = statusText()
         if (!uiHidden) zoomChip.text = zoomText()
@@ -312,7 +363,8 @@ class MainActivity : Activity(), CanvasView.Host {
     private fun rebuildOptions() {
         val t = canvas.activeTool
         val key = "$t|${canvas.colorOf(t)}|${canvas.widthOf(t)}|${canvas.lineMode}|${canvas.circleMode}|${canvas.shapeMode}|${canvas.eraserMode}|" +
-            "${canvas.selectMode}|${canvas.shapeFill}|${canvas.circleShowRadius}|${prefs.showLengths}|${canvas.linkStyle}|${canvas.stampKind}|${prefs.snapGrid}|${prefs.snapObjects}|${prefs.pressure}|${canvas.selection.size}"
+            "${canvas.selectMode}|${canvas.shapeFill}|${canvas.circleShowRadius}|${prefs.showLengths}|${canvas.linkStyle}|${canvas.stampKind}|${prefs.snapGrid}|${prefs.snapObjects}|${prefs.pressure}|${canvas.selection.size}|" +
+            "${canvas.protractorVisible}|${prefs.scribbleErase}|${CanvasView.clipboard != null}"
         if (key == lastOptionsKey) return
         lastOptionsKey = key
         options.removeAllViews()
@@ -331,7 +383,10 @@ class MainActivity : Activity(), CanvasView.Host {
             options.addView(Ui.chip(this, label, v) { set(!v); lastOptionsKey = ""; refreshUi() })
         }
         when (t) {
-            Tool.PEN, Tool.PENCIL -> { addSeparator(); toggle("Нажим", prefs.pressure) { prefs.pressure = it } }
+            Tool.PEN, Tool.PENCIL -> {
+                addSeparator(); toggle("Нажим", prefs.pressure) { prefs.pressure = it }
+                toggle("Зачеркнуть = стереть", prefs.scribbleErase) { prefs.scribbleErase = it }
+            }
             Tool.ERASER -> {
                 modeChips(listOf("Объект целиком", "Частично"), canvas.eraserMode) { canvas.eraserMode = it }
                 addSeparator()
@@ -347,12 +402,14 @@ class MainActivity : Activity(), CanvasView.Host {
                 modeChips(listOf("Лассо", "Рамка"), canvas.selectMode) { canvas.selectMode = it }
                 addSeparator()
                 options.addView(Ui.chip(this, "Выделить всё", false) { canvas.selectAll() })
+                if (CanvasView.clipboard != null) options.addView(Ui.chip(this, "Вставить", false) { canvas.paste() })
                 if (canvas.selection.isNotEmpty()) options.addView(Ui.chip(this, "Выбрано: ${canvas.selection.size}", true) {})
             }
             Tool.LINE -> {
                 modeChips(listOf("Отрезок", "Стрелка", "Вектор", "Пунктир", "Прямая", "↔"), canvas.lineMode) { canvas.lineMode = it }
                 addSeparator(); toggle("Длина", prefs.showLengths) { prefs.showLengths = it }
                 toggle("Привязка", prefs.snapObjects) { prefs.snapObjects = it }
+                toggle("Транспортир", canvas.protractorVisible) { canvas.protractorVisible = it }
             }
             Tool.CIRCLE -> {
                 modeChips(listOf("Центр+радиус", "Диаметр", "Эллипс", "3 точки"), canvas.circleMode) { canvas.circleMode = it }
@@ -367,6 +424,7 @@ class MainActivity : Activity(), CanvasView.Host {
             }
             Tool.POINT, Tool.ANGLE -> {
                 addSeparator(); toggle("Автоимена", prefs.autoName) { prefs.autoName = it }
+                if (t == Tool.ANGLE) toggle("Транспортир", canvas.protractorVisible) { canvas.protractorVisible = it }
                 toggle("Сетка", prefs.snapGrid) { prefs.snapGrid = it }
                 toggle("Объекты", prefs.snapObjects) { prefs.snapObjects = it }
             }
@@ -560,6 +618,9 @@ class MainActivity : Activity(), CanvasView.Host {
                 ctrl && e.keyCode == KeyEvent.KEYCODE_Y -> { canvas.redo(); return true }
                 ctrl && e.keyCode == KeyEvent.KEYCODE_S -> { saveNow(true); toast("Сохранено"); return true }
                 ctrl && e.keyCode == KeyEvent.KEYCODE_D -> { canvas.duplicateSelection(); return true }
+                ctrl && e.keyCode == KeyEvent.KEYCODE_C -> { canvas.copySelection(); return true }
+                ctrl && e.keyCode == KeyEvent.KEYCODE_X -> { canvas.copySelection(true); return true }
+                ctrl && e.keyCode == KeyEvent.KEYCODE_V -> { canvas.paste(); return true }
                 ctrl && e.keyCode == KeyEvent.KEYCODE_A -> { canvas.selectAll(); return true }
                 e.keyCode == KeyEvent.KEYCODE_FORWARD_DEL || e.keyCode == KeyEvent.KEYCODE_DEL -> { canvas.deleteSelection(); return true }
                 e.keyCode == KeyEvent.KEYCODE_ESCAPE -> { canvas.clearSelection(); return true }

@@ -25,7 +25,14 @@ class Prefs(ctx: Context) {
     var snapGrid: Boolean get() = b("snapGrid", true); set(v) = put("snapGrid", v)
     var snapObjects: Boolean get() = b("snapObjects", true); set(v) = put("snapObjects", v)
     var hoverCursor: Boolean get() = b("hoverCursor", true); set(v) = put("hoverCursor", v)
-    var gestureUndo: Boolean get() = b("gestureUndo", true); set(v) = put("gestureUndo", v)
+    /** Касание 2 пальцами — отмена, 3 — повтор. По умолчанию выключено: легко задеть рукой. */
+    var gestureUndo: Boolean get() = b("gestureUndo2", false); set(v) = put("gestureUndo2", v)
+    /** Холст заблокирован от пальцев: не двигается и не масштабируется рукой. */
+    var canvasLock: Boolean get() = b("canvasLock", false); set(v) = put("canvasLock", v)
+    /** Игнорировать крупные касания (ладонь, ребро ладони). */
+    var palmReject: Boolean get() = b("palmReject", true); set(v) = put("palmReject", v)
+    /** Зачеркнуть зигзагом — стереть. */
+    var scribbleErase: Boolean get() = b("scribbleErase", true); set(v) = put("scribbleErase", v)
     var leftHanded: Boolean get() = b("leftHanded", false); set(v) = put("leftHanded", v)
     var keepScreenOn: Boolean get() = b("keepScreenOn", true); set(v) = put("keepScreenOn", v)
     var autoName: Boolean get() = b("autoName", true); set(v) = put("autoName", v)
@@ -67,6 +74,9 @@ class Prefs(ctx: Context) {
         const val A_TOGGLE_UI = 15
         const val A_TEXT = 16
         const val A_TEMP_MARKER = 17
+        const val A_PROTRACTOR = 18
+        const val A_LOCK = 19
+        const val A_PASTE = 20
 
         val ACTIONS = listOf(
             A_NONE to "Ничего",
@@ -81,6 +91,9 @@ class Prefs(ctx: Context) {
             A_PREV_TOOL to "Предыдущий инструмент",
             A_NEXT_COLOR to "Следующий цвет",
             A_RULER to "Показать / скрыть линейку",
+            A_PROTRACTOR to "Показать / скрыть транспортир",
+            A_LOCK to "Заблокировать / разблокировать холст",
+            A_PASTE to "Вставить скопированное",
             A_LASER to "Лазерная указка",
             A_TEMP_PAN to "Двигать холст, пока кнопка зажата",
             A_FIT to "Показать всё",

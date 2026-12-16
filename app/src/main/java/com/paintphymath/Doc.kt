@@ -243,14 +243,32 @@ class DocStore(ctx: Context) {
     } catch (e: Exception) { null }
 
     fun save(doc: Doc, thumb: Bitmap?) {
-        val tmp = File(dir, doc.id + ".json.tmp")
-        tmp.writeText(doc.toJson().toString())
-        tmp.renameTo(File(dir, doc.id + ".json"))
-        if (thumb != null) {
-            File(dir, doc.id + ".png").outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 90, it) }
-        }
+        val id = doc.id
+        val json = doc.toJson().toString()
+        // через ту же очередь, что и фоновые записи, — порядок сохранений не нарушается
+        io.submit { writeRaw(id, json, thumb) }.get()
         doc.dirty = false
     }
+
+    /** Снимок документа делается на главном потоке, запись на диск — в фоне (без подтормаживаний при рисовании). */
+    fun saveAsync(doc: Doc) {
+        val id = doc.id
+        val json = doc.toJson().toString()
+        doc.dirty = false
+        io.execute { try { writeRaw(id, json, null) } catch (e: Exception) { } }
+    }
+
+    @Synchronized
+    private fun writeRaw(id: String, json: String, thumb: Bitmap?) {
+        val tmp = File(dir, "$id.json.tmp")
+        tmp.writeText(json)
+        tmp.renameTo(File(dir, "$id.json"))
+        if (thumb != null) {
+            File(dir, "$id.png").outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 90, it) }
+        }
+    }
+
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     fun delete(id: String) {
         File(dir, "$id.json").delete()

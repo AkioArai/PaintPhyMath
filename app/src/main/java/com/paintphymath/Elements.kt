@@ -194,7 +194,7 @@ class StrokeEl() : El() {
 
     override fun invalidateCache() { outline = null; bnd = null }
 
-    private fun radius(i: Int): Float {
+    fun radius(i: Int): Float {
         val pr = p(i).coerceIn(0f, 1f)
         return when (kind) {
             0 -> width * (0.22f + 0.95f * pr) / 2f

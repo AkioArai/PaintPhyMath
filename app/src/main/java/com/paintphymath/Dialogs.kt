@@ -111,17 +111,17 @@ object Dialogs {
 
     /** Кнопка палитры, на которой формула нарисована, а не написана кодом. */
     class MathChip(ctx: Context, val latex: String) : View(ctx) {
-        private val box = try { MathText.layout(latex, 17f * ctx.resources.displayMetrics.density) } catch (e: Exception) { null }
+        private val box = try { MathText.layout(latex, 15f * ctx.resources.displayMetrics.density) } catch (e: Exception) { null }
         init {
             val d = ctx.resources.displayMetrics.density
-            background = Ui.ripple(Ui.round(Ui.CARD, 12 * d), 12 * d)
+            background = Ui.ripple(Ui.round(Ui.CARD, 9 * d), 9 * d)
             isClickable = true
         }
         override fun onMeasure(wm: Int, hm: Int) {
             val d = resources.displayMetrics.density
             val b = box
-            val w = ((b?.w ?: 20f) + 20 * d).toInt().coerceAtLeast((40 * d).toInt())
-            val h = ((b?.let { it.asc + it.desc } ?: 20f) + 14 * d).toInt().coerceIn((40 * d).toInt(), (84 * d).toInt())
+            val w = ((b?.w ?: 20f) + 16 * d).toInt().coerceAtLeast((38 * d).toInt())
+            val h = ((b?.let { it.asc + it.desc } ?: 20f) + 14 * d).toInt().coerceIn((36 * d).toInt(), (64 * d).toInt())
             setMeasuredDimension(w, h)
         }
         override fun onDraw(c: Canvas) {
@@ -141,25 +141,26 @@ object Dialogs {
     /**
      * Редактор текста и формул: панель снизу, а формула рисуется прямо на доске и меняется при каждом нажатии.
      */
-    fun text(a: MainActivity, x: Float, y: Float, existing: TextEl?) {
+    fun text(a: MainActivity, x: Float, y: Float, existing: TextEl?, cursor: Int = -1) {
         val cv = a.canvas
         val isNew = existing == null || existing.id == -1L
         val ghost = TextEl().also {
             it.x = x; it.y = y
             it.mode = existing?.mode ?: 1; it.size = existing?.size ?: 26f; it.bg = existing?.bg ?: 0
-            it.color = existing?.color ?: cv.colorOf(Tool.TEXT); it.text = existing?.text ?: ""
+            it.color = existing?.takeIf { e -> e.id != -1L }?.color ?: cv.colorOf(Tool.TEXT); it.text = existing?.text ?: ""
         }
         cv.setGhost(ghost, if (isNew) null else existing!!.id)
         cv.ensureVisible(x, y)
 
         val panel = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawableTop(Color.WHITE, Ui.dp(a, 22f))
-            setPadding(dpi(a, 14f), dpi(a, 8f), dpi(a, 14f), dpi(a, 10f))
+            background = GradientDrawableTop(Color.WHITE, Ui.dp(a, 14f))
+            setPadding(dpi(a, 10f), dpi(a, 8f), dpi(a, 10f), dpi(a, 8f))
         }
         val dlg = Dialog(a, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
-        val input = Ui.input(a, "Пишите как обычно: x^2, a/b, sqrt(x), vec(F), alpha, sum_(n=1)^inf …", existing?.text ?: "", multi = true).apply {
-            minLines = 1; maxLines = 4; setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        val input = Ui.input(a, "x^2, a/b, sqrt(x), vec(F), alpha…", existing?.text ?: "", multi = true).apply {
+            minLines = 1; maxLines = 4; setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setPadding(dpi(a, 10f), dpi(a, 8f), dpi(a, 10f), dpi(a, 8f))
         }
         val info = Ui.text(a, "", 12f, Ui.MUTED)
         fun upd() {
@@ -167,16 +168,17 @@ object Dialogs {
             ghost.text = if (ghost.mode == 1) withHoles(src).ifEmpty { "□" } else src.ifEmpty { "…" }
             ghost.invalidateCache()
             cv.invalidate()
-            info.text = if (ghost.mode == 1 && src.isNotEmpty() && src != MathText.friendly(src)) "Понято как: " + MathText.friendly(src).take(80) else ""
+            info.text = if (ghost.mode == 1 && src.isNotEmpty() && src != MathText.friendly(src)) "= " + MathText.friendly(src).take(80) else ""
+            info.visibility = if (info.text.isEmpty()) View.GONE else View.VISIBLE
         }
         Ui.onText(input) { upd() }
 
-        // строка заголовка: Отмена · режимы · Готово
+        // строка ввода: ✕ · формула · Готово
         val top = Ui.wrapRow(a)
         var done = true // касание доски или «назад» тоже сохраняют; не сохраняет только «Отмена»
-        top.addView(Ui.button(a, "Отмена") { done = false; dlg.dismiss() })
+        top.addView(Ui.iconButton(a, "close", Ui.MUTED, 38f) { done = false; dlg.dismiss() }.withHint("Отмена"))
         val modes = Ui.wrapRow(a)
-        val modeNames = listOf("Формула", "Текст", "Заголовок", "Стикер")
+        val modeNames = listOf("Формула", "Текст", "Заголовок", "Заметка")
         fun buildModes() {
             modes.removeAllViews()
             val cur = if (ghost.bg != 0) 3 else when (ghost.mode) { 1 -> 0; 2 -> 2; else -> 1 }
@@ -193,10 +195,9 @@ object Dialogs {
             }
         }
         buildModes()
-        top.addView(Ui.hscroll(a, modes), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        top.addView(input, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { setMargins(dpi(a, 4f), 0, dpi(a, 4f), 0) })
         top.addView(Ui.button(a, "Готово", true) { done = true; dlg.dismiss() })
         panel.addView(top)
-        panel.addView(input)
         panel.addView(info)
 
         // палитры с нарисованными формулами
@@ -221,29 +222,32 @@ object Dialogs {
                 palette.addView(chip, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { setMargins(dpi(a, 3f), dpi(a, 3f), dpi(a, 3f), dpi(a, 3f)) })
             }
         }
+        var look = false
+        val viewRow = Ui.wrapRow(a).apply { visibility = View.GONE }
         fun buildTabs() {
             tabs.removeAllViews()
             tabList.forEachIndexed { i, t -> tabs.addView(Ui.chip(a, t.first, i == tab) { tab = i; buildTabs(); buildPalette() }) }
+            tabs.addView(Ui.chip(a, "Вид", look) { look = !look; buildTabs(); viewRow.visibility = if (look) View.VISIBLE else View.GONE })
             tabs.addView(Ui.chip(a, "= Вычислить", false) {
                 val r = calcLine(input.text.toString())
                 if (r == null) a.toast("Не удалось вычислить последнюю строку") else { input.setText(r); input.setSelection(r.length) }
             })
-            tabs.addView(Ui.chip(a, "? Как писать", false) { formulaHelp(a) })
+            tabs.addView(Ui.chip(a, "?", false) { formulaHelp(a) })
         }
         buildTabs(); buildPalette()
         panel.addView(Ui.hscroll(a, tabs))
         panel.addView(Ui.hscroll(a, palette))
-        val sizeRow = Ui.wrapRow(a)
-        sizeRow.addView(Ui.text(a, "Размер", 12f, Ui.MUTED))
-        sizeRow.addView(Ui.seek(a, 90, (ghost.size - 10).toInt()) { ghost.size = 10f + it; upd() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        panel.addView(sizeRow)
+        viewRow.addView(modes)
+        viewRow.addView(Ui.text(a, "Размер", 13f, Ui.MUTED).apply { setPadding(dpi(a, 8f), 0, 0, 0) })
+        viewRow.addView(Ui.seek(a, 90, (ghost.size - 10).toInt()) { ghost.size = 10f + it; upd() }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        panel.addView(viewRow)
 
         dlg.setContentView(panel)
         dlg.setCanceledOnTouchOutside(true)
         dlg.window?.let { w ->
             w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            w.setGravity(Gravity.BOTTOM)
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            w.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            w.setLayout(min(a.resources.displayMetrics.widthPixels, dpi(a, 640f)), WindowManager.LayoutParams.WRAP_CONTENT)
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
@@ -264,7 +268,7 @@ object Dialogs {
         upd()
         dlg.show()
         input.requestFocus()
-        input.setSelection(input.text.length)
+        input.setSelection(if (cursor in 0..input.text.length) cursor else input.text.length)
     }
 
     private class GradientDrawableTop(color: Int, r: Float) : android.graphics.drawable.GradientDrawable() {
@@ -363,93 +367,6 @@ object Dialogs {
                 cv.contentChanged()
             }
             .setNegativeButton("Без подписи", null).show()
-    }
-
-    // ================================================================== меню вставки
-
-    fun insertMenu(a: MainActivity) {
-        val col = column(a, 16f)
-        var dlg: Dialog? = null
-        fun section(title: String, items: List<Triple<String, String, () -> Unit>>) {
-            col.addView(Ui.header(a, title))
-            val grid = GridLayout(a).apply { columnCount = 3 }
-            for ((icon, label, act) in items) {
-                val tile = LinearLayout(a).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = Ui.ripple(Ui.round(Ui.CARD, Ui.dp(a, 14f)), Ui.dp(a, 14f))
-                    setPadding(dpi(a, 6f), dpi(a, 10f), dpi(a, 6f), dpi(a, 10f))
-                    isClickable = true
-                    setOnClickListener { dlg?.dismiss(); act() }
-                }
-                tile.addView(IconView(a, icon, Ui.ACCENT, 0.7f), LinearLayout.LayoutParams(dpi(a, 34f), dpi(a, 34f)))
-                tile.addView(Ui.text(a, label, 12f, Ui.TEXT).apply { gravity = Gravity.CENTER; maxLines = 2 })
-                grid.addView(tile, GridLayout.LayoutParams().apply {
-                    width = dpi(a, 112f); height = dpi(a, 86f)
-                    setMargins(dpi(a, 4f), dpi(a, 4f), dpi(a, 4f), dpi(a, 4f))
-                })
-            }
-            col.addView(grid)
-        }
-        val cv = a.canvas
-        val geo = "Ангем · линал · координаты" to listOf<Triple<String, String, () -> Unit>>(
-            Triple("axes", "Оси координат") { addAxesAtCenter(a) },
-            Triple("matrix", "Матрица и калькулятор") { matrix(a) },
-            Triple("vector", "Вектор") { a.selectTool(Tool.LINE); cv.lineMode = 2; cv.host?.onStateChanged() },
-            Triple("@A·x", "Линейное отображение") { plot(a, PlotEl.LINMAP) },
-            Triple("point", "Точки с координатами") { a.selectTool(Tool.POINT) },
-            Triple("angle", "Угол") { a.selectTool(Tool.ANGLE) },
-            Triple("shapes", "Фигуры") { shapePicker(a) },
-            Triple("func", "Параметрическая кривая") { plot(a, PlotEl.PARAM) },
-            Triple("circle", "Полярная кривая r(θ)") { plot(a, PlotEl.POLAR) },
-        )
-        val calc = "Матанализ · алгебра · ряды" to listOf<Triple<String, String, () -> Unit>>(
-            Triple("graph", "График y = f(x)") { plot(a, PlotEl.FX) },
-            Triple("series", "Ряд / последовательность") { series(a) },
-            Triple("@∫", "Интеграл и касательная") { plot(a, PlotEl.FX) },
-            Triple("@y'", "Поле направлений ОДУ") { plot(a, PlotEl.SLOPE) },
-            Triple("sqrt", "Формула") { val c = cv.centerWorld(); text(a, c.x, c.y, null) },
-            Triple("table", "Таблица значений f(x)") { valueTable(a) },
-            Triple("sigma", "Справочник формул") { formulas(a) },
-        )
-        val phys = "Физика" to listOf<Triple<String, String, () -> Unit>>(
-            Triple("ground", "Готовые схемы: Атвуд, блоки…") { schemes(a) },
-            Triple("stamp", "Тела, опоры, блоки, схемы") { stampPicker(a) },
-            Triple("string", "Нить между телами") { a.selectTool(Tool.STRING) },
-            Triple("@F⃗", "Векторное поле") { plot(a, PlotEl.VFIELD) },
-            Triple("graph", "Данные опыта + МНК") { plot(a, PlotEl.DATA) },
-            Triple("const", "Физические константы") { constants(a) },
-            Triple("link", "Связь / зависимость") { a.selectTool(Tool.LINK) },
-            Triple("@⚛", "Формулы физики") { formulas(a, 2) },
-        )
-        val subj = mutableListOf<Pair<String, List<Triple<String, String, () -> Unit>>>>(calc, geo, phys)
-        val sec = a.prefs.section
-        if (sec in 0..2) subj.add(0, subj.removeAt(sec))
-        for ((t, items) in subj) section(t, items)
-        section("Другое", listOf(
-            Triple("image", "Изображение") { a.pickImage() },
-            Triple("table", "Таблица") { table(a, null) },
-            Triple("text", "Заголовок") { val c = cv.centerWorld(); insertHeading(a, c.x, c.y) },
-            Triple("@✎", "Стикер-заметка") { val c = cv.centerWorld(); text(a, c.x, c.y, TextEl().also { it.mode = 0; it.bg = 0xFFFEF3C7.toInt(); it.x = c.x; it.y = c.y; it.id = -1 }) },
-        ))
-        dlg = AlertDialog.Builder(a).setTitle("Вставить").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
-    }
-
-    private fun insertHeading(a: MainActivity, x: Float, y: Float) {
-        text(a, x, y, TextEl().also { it.mode = 2; it.size = 34f; it.x = x; it.y = y; it.text = "Задача №"; it.id = -1 })
-    }
-
-    fun addAxesAtCenter(a: MainActivity): AxesEl {
-        val cv = a.canvas
-        val c = cv.centerWorld()
-        val s = Paper.snap(1, c.x, c.y) ?: (c.x to c.y)
-        val ax = AxesEl().also { it.ox = s.first; it.oy = s.second; it.unit = Paper.GRID }
-        val vw = cv.width / cv.scale; val vh = cv.height / cv.scale
-        val hx = ((vw * 0.38f) / ax.unit).roundToInt().coerceIn(3, 12).toFloat()
-        val hy = ((vh * 0.36f) / ax.unit).roundToInt().coerceIn(3, 10).toFloat()
-        ax.xMin = -hx; ax.xMax = hx; ax.yMin = -hy; ax.yMax = hy
-        cv.doc.add(ax); cv.contentChanged()
-        return ax
     }
 
     // ================================================================== графики
@@ -648,7 +565,7 @@ object Dialogs {
     val PLOT_COLORS = listOf(0xFF2563EB.toInt(), 0xFFDC2626.toInt(), 0xFF16A34A.toInt(), 0xFF9333EA.toInt(), 0xFFEA580C.toInt(), 0xFF0891B2.toInt(), 0xFF111827.toInt())
 
     /** Оси под центром экрана или новые (для данных — подобранные по диапазону). */
-    private fun chooseAxes(a: MainActivity, p: PlotEl): AxesEl {
+    fun chooseAxes(a: MainActivity, p: PlotEl): AxesEl {
         val cv = a.canvas
         val c = cv.centerWorld()
         val vr = cv.viewRectWorld()
@@ -824,7 +741,7 @@ object Dialogs {
         Ui.onText(an) { compute() }
         compute()
         val btns = Ui.wrapRow(a)
-        btns.addView(Ui.button(a, "Формулу на холст", true) { compute(); if (formula.isNotEmpty()) insertFormula(a, formula) })
+        btns.addView(Ui.button(a, "Формулу на лист", true) { compute(); if (formula.isNotEmpty()) insertFormula(a, formula) })
         btns.addView(Ui.button(a, "График aₙ") { plotSeq(a, PlotEl.SEQ, an.text.toString(), n0.text.toString(), nN.text.toString()) })
         btns.addView(Ui.button(a, "График Sₙ") { plotSeq(a, PlotEl.SERIES, an.text.toString(), n0.text.toString(), nN.text.toString()) })
         col.addView(Ui.hscroll(a, btns))
@@ -846,9 +763,10 @@ object Dialogs {
 
     // ================================================================== матрицы
 
-    fun matrix(a: MainActivity) {
+    /** start: «sys» — сразу расширенная матрица системы, «det» — сразу определитель. */
+    fun matrix(a: MainActivity, start: String = "") {
         val col = column(a)
-        var rows = 3; var cols = 3
+        var rows = 3; var cols = if (start == "sys") 4 else 3
         val grid = GridLayout(a)
         val cells = ArrayList<EditText>()
         val res = Ui.text(a, "", 14f, Ui.TEXT)
@@ -903,8 +821,8 @@ object Dialogs {
             if (inv == null) res.text = "det A = 0 — обратной матрицы нет" else show("Обратная матрица", "A^{-1} = " + latexOf(inv))
         })
         ops.addView(Ui.chip(a, "Aᵀ", false) { val m = values(); val t = Array(cols) { c -> DoubleArray(rows) { r -> m[r][c] } }; show("Транспонированная", "A^T = " + latexOf(t)) })
-        ops.addView(Ui.chip(a, "rank", false) { val m = values(); show("Ранг = ${Lin.rank(m)}", "\\text{rg} A = ${Lin.rank(m)}") })
-        ops.addView(Ui.chip(a, "Гаусс (СЛАУ)", false) {
+        ops.addView(Ui.chip(a, "ранг", false) { val m = values(); show("Ранг = ${Lin.rank(m)}", "\\text{rg} A = ${Lin.rank(m)}") })
+        ops.addView(Ui.chip(a, "Решить систему", false) {
             val m = values()
             val r = Lin.rref(m)
             val sol = if (cols >= 2) Lin.solveText(r, cols - 1) else ""
@@ -927,8 +845,10 @@ object Dialogs {
         col.addView(prev, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 120f)).apply { setMargins(0, dpi(a, 8f), 0, dpi(a, 4f)) })
         col.addView(res)
         show("", "A = " + latexOf(values()))
+        if (start == "sys") res.text = "Последний столбец — правая часть. Введите числа и нажмите «Решить систему»"
+        if (start == "det") ops.getChildAt(1).performClick()
         val btns = Ui.wrapRow(a)
-        btns.addView(Ui.button(a, "На холст", true) { if (lastLatex.isNotEmpty()) insertFormula(a, lastLatex, 22f) })
+        btns.addView(Ui.button(a, "На лист", true) { if (lastLatex.isNotEmpty()) insertFormula(a, lastLatex, 22f) })
         btns.addView(Ui.button(a, "Как отображение 2×2") {
             val m = values()
             if (rows < 2 || cols < 2) { a.toast("Нужна матрица 2×2"); return@button }
@@ -937,7 +857,7 @@ object Dialogs {
             a.canvas.doc.add(p); a.canvas.contentChanged()
         })
         col.addView(Ui.hscroll(a, btns))
-        AlertDialog.Builder(a).setTitle("Матрица · СЛАУ · определитель").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
+        AlertDialog.Builder(a).setTitle(when (start) { "sys" -> "Система уравнений"; "det" -> "Определитель и ранг"; else -> "Матрица" }).setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
     }
 
     // ================================================================== таблицы
@@ -1136,68 +1056,9 @@ object Dialogs {
             c.save()
             c.translate(width / 2f, height / 2f)
             c.scale(k, k)
-            Stamps.draw(kind, CanvasGfx(c, k), d.w, d.h, Ui.TEXT, 2.4f, Color.WHITE)
+            Stamps.draw(kind, CanvasGfx(c, k), d.w, d.h, Ui.TEXT, max(2.4f, 1.3f * resources.displayMetrics.density / k), Color.WHITE)
             c.restore()
         }
-    }
-
-    fun stampPicker(a: MainActivity) {
-        val col = column(a, 12f)
-        var dlg: Dialog? = null
-        for (cat in Stamps.ALL.map { it.cat }.distinct()) {
-            col.addView(Ui.header(a, cat))
-            val grid = GridLayout(a).apply { columnCount = 4 }
-            for (d in Stamps.ALL.filter { it.cat == cat }) {
-                val tile = LinearLayout(a).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = Ui.ripple(Ui.round(if (d.kind == a.canvas.stampKind) Ui.ACCENT_SOFT else Ui.CARD, Ui.dp(a, 12f)), Ui.dp(a, 12f))
-                    isClickable = true
-                    setOnClickListener {
-                        a.canvas.stampKind = d.kind
-                        a.selectTool(Tool.STAMP)
-                        a.toast("${d.title}: коснитесь холста или растяните рамку")
-                        dlg?.dismiss()
-                    }
-                }
-                tile.addView(StampPreview(a, d.kind), LinearLayout.LayoutParams(dpi(a, 70f), dpi(a, 56f)))
-                tile.addView(Ui.text(a, d.title, 11f, Ui.TEXT).apply { gravity = Gravity.CENTER; maxLines = 2 })
-                grid.addView(tile, GridLayout.LayoutParams().apply { width = dpi(a, 88f); height = dpi(a, 96f); setMargins(dpi(a, 3f), dpi(a, 3f), dpi(a, 3f), dpi(a, 3f)) })
-            }
-            col.addView(grid)
-        }
-        dlg = AlertDialog.Builder(a).setTitle("Шаблоны").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
-    }
-
-    // ================================================================== раздел, фигуры, схемы
-
-    /** Выбор раздела: от него зависят инструменты на панели и порядок в меню «+». */
-    fun sectionPicker(a: MainActivity, first: Boolean = false) {
-        val col = column(a, 16f)
-        var dlg: Dialog? = null
-        if (first) col.addView(Ui.text(a, "Выберите предмет — на панели останется только нужное. Сменить можно в любой момент кнопкой раздела вверху.", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dpi(a, 8f)) })
-        val icons = listOf("graph", "vector", "string", "pen")
-        Prefs.SECTIONS.forEachIndexed { i, name ->
-            val card = LinearLayout(a).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = Ui.ripple(Ui.round(if (a.prefs.section == i) Ui.ACCENT_SOFT else Ui.CARD, Ui.dp(a, 16f)), Ui.dp(a, 16f))
-                setPadding(dpi(a, 14f), dpi(a, 12f), dpi(a, 14f), dpi(a, 12f))
-                isClickable = true
-                setOnClickListener { a.prefs.section = i; a.buildRail(); dlg?.dismiss() }
-            }
-            card.addView(IconView(a, icons[i], Ui.ACCENT, 0.75f), LinearLayout.LayoutParams(dpi(a, 40f), dpi(a, 40f)))
-            val tx = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 12f), 0, 0, 0) }
-            tx.addView(Ui.text(a, name, 17f, Ui.TEXT, true))
-            tx.addView(Ui.text(a, Prefs.SECTION_HINTS[i], 13f, Ui.MUTED))
-            card.addView(tx, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-            col.addView(card, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(0, dpi(a, 4f), 0, dpi(a, 4f)) })
-        }
-        val b = AlertDialog.Builder(a).setTitle(if (first) "Чем будем заниматься?" else "Раздел").setView(scroll(a, col))
-        if (!first) b.setNegativeButton("Закрыть", null)
-        dlg = b.create()
-        if (first) dlg.setOnDismissListener { if (a.prefs.section < 0) { a.prefs.section = 3; a.buildRail() } }
-        dlg.show()
     }
 
     /** Значок фигуры для выбора. */
@@ -1213,6 +1074,11 @@ object Dialogs {
                 return
             }
             val pts = CanvasView.shapePts(mode, pad, pad, width - pad, height - pad)
+            // вписать в значок: квадрат и правильные фигуры строятся по ширине
+            val xs = pts.filterIndexed { n, _ -> n % 2 == 0 }; val ys = pts.filterIndexed { n, _ -> n % 2 == 1 }
+            val x0 = xs.minOrNull()!!; val x1 = xs.maxOrNull()!!; val y0 = ys.minOrNull()!!; val y1 = ys.maxOrNull()!!
+            val k = min((width - 2 * pad) / (x1 - x0), (height - 2 * pad) / (y1 - y0))
+            for (n in pts.indices) pts[n] = if (n % 2 == 0) width / 2f + (pts[n] - (x0 + x1) / 2) * k else height / 2f + (pts[n] - (y0 + y1) / 2) * k
             val p = GPath(); p.moveTo(pts[0], pts[1]); var i = 2
             while (i < pts.size) { p.lineTo(pts[i], pts[i + 1]); i += 2 }
             p.close()
@@ -1220,61 +1086,13 @@ object Dialogs {
         }
     }
 
-    fun shapePicker(a: MainActivity) {
-        val col = column(a, 12f)
-        var dlg: Dialog? = null
-        val grid = GridLayout(a).apply { columnCount = 4 }
-        val order = listOf(0, 1, 9, 4, 2, 8, 3, 13, 5, 11, 10, 7, 12, CanvasView.SHAPE_POLY)
-        for (m in order) {
-            val tile = LinearLayout(a).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = Ui.ripple(Ui.round(if (m == a.canvas.shapeMode) Ui.ACCENT_SOFT else Ui.CARD, Ui.dp(a, 12f)), Ui.dp(a, 12f))
-                isClickable = true
-                setOnClickListener { a.canvas.shapeMode = m; a.selectTool(Tool.SHAPE); a.canvas.host?.onStateChanged(); dlg?.dismiss() }
-            }
-            tile.addView(ShapeIcon(a, m, m == a.canvas.shapeMode), LinearLayout.LayoutParams(dpi(a, 56f), dpi(a, 48f)))
-            tile.addView(Ui.text(a, CanvasView.SHAPES[m], 11f, Ui.TEXT).apply { gravity = Gravity.CENTER; maxLines = 2 })
-            grid.addView(tile, GridLayout.LayoutParams().apply { width = dpi(a, 92f); height = dpi(a, 92f); setMargins(dpi(a, 3f), dpi(a, 3f), dpi(a, 3f), dpi(a, 3f)) })
-        }
-        col.addView(grid)
-        col.addView(Ui.text(a, "Растяните рамку пером. Правильные фигуры и квадрат сохраняют пропорции. Потом в «Выделении» вершины можно перетаскивать.", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 8f), 0, 0) })
-        dlg = AlertDialog.Builder(a).setTitle("Фигура").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
-    }
-
-    val SCHEMES = listOf(
-        "Машина Атвуда" to "Блок на потолке, два груза на нити",
-        "Брусок на столе + груз через блок" to "Блок на краю стола, нить огибает его",
-        "Два бруска, связанные нитью" to "На горизонтальной поверхности",
-        "Груз на нити под потолком" to "Простой подвес",
-    )
-
-    fun schemes(a: MainActivity) {
-        val col = column(a, 16f)
-        var dlg: Dialog? = null
-        val prev = listOf("pulley", "pulley_t", "block", "ceiling")
-        SCHEMES.forEachIndexed { i, (t, h) ->
-            val card = LinearLayout(a).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = Ui.ripple(Ui.round(Ui.CARD, Ui.dp(a, 14f)), Ui.dp(a, 14f))
-                setPadding(dpi(a, 10f), dpi(a, 8f), dpi(a, 10f), dpi(a, 8f))
-                isClickable = true
-                setOnClickListener { dlg?.dismiss(); a.canvas.insertScheme(i) }
-            }
-            card.addView(StampPreview(a, prev[i]), LinearLayout.LayoutParams(dpi(a, 64f), dpi(a, 52f)))
-            val tx = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 10f), 0, 0, 0) }
-            tx.addView(Ui.text(a, t, 15f, Ui.TEXT, true)); tx.addView(Ui.text(a, h, 12f, Ui.MUTED))
-            card.addView(tx, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-            col.addView(card, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { setMargins(0, dpi(a, 3f), 0, dpi(a, 3f)) })
-        }
-        col.addView(Ui.text(a, "Свою систему тоже легко собрать: поставьте тела и блоки, выберите «Нить» и коснитесь их по очереди. Нить идёт за телами при перемещении.", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 8f), 0, 0) })
-        dlg = AlertDialog.Builder(a).setTitle("Готовые схемы").setView(scroll(a, col)).setNegativeButton("Закрыть", null).show()
-    }
+    val SCHEMES = listOf("Машина Атвуда", "Брусок на столе и груз через блок", "Два бруска на нити", "Груз на нити под потолком")
 
     // ================================================================== цвет и толщина
 
     private val PICKER = listOf(
-        0xFF111827, 0xFF374151, 0xFF6B7280, 0xFFFFFFFF, 0xFF7F1D1D, 0xFFDC2626, 0xFFF87171, 0xFFEA580C, 0xFFF59E0B, 0xFFFDE047,
-        0xFF65A30D, 0xFF16A34A, 0xFF86EFAC, 0xFF0D9488, 0xFF0891B2, 0xFF38BDF8, 0xFF1D4ED8, 0xFF2563EB, 0xFF93C5FD, 0xFF4F46E5,
+        0xFF1D1B3A, 0xFF374151, 0xFF6B7280, 0xFFFFFFFF, 0xFF7F1D1D, 0xFFDC2626, 0xFFF87171, 0xFFEA580C, 0xFFF59E0B, 0xFFFDE047,
+        0xFF65A30D, 0xFF16A34A, 0xFF86EFAC, 0xFF0D9488, 0xFF0891B2, 0xFF38BDF8, 0xFF1D4ED8, 0xFF2563EB, 0xFF93C5FD, 0xFF2E2A8C,
         0xFF7C3AED, 0xFFC4B5FD, 0xFFDB2777, 0xFFF9A8D4, 0xFF92400E, 0xFFFDBA74
     ).map { it.toInt() }
 
@@ -1324,72 +1142,6 @@ object Dialogs {
         AlertDialog.Builder(a).setTitle(t.title).setView(col).setPositiveButton("OK") { _, _ -> cv.setWidth(t, w) }.setNegativeButton("Отмена", null).show()
     }
 
-    // ================================================================== бумага
-
-    fun paper(a: MainActivity) {
-        val cv = a.canvas
-        val col = column(a)
-        col.addView(Ui.header(a, "Разлиновка"))
-        val types = Ui.wrapRow(a)
-        fun bt() { types.removeAllViews(); Paper.NAMES.forEachIndexed { i, n -> types.addView(Ui.chip(a, n, i == cv.doc.paper) { cv.doc.paper = i; cv.doc.dirty = true; bt(); cv.invalidateCache() }) } }
-        bt()
-        col.addView(Ui.hscroll(a, types))
-        col.addView(Ui.header(a, "Цвет бумаги"))
-        val colors = Ui.wrapRow(a)
-        fun bc() {
-            colors.removeAllViews()
-            for ((c, n) in Paper.COLORS) colors.addView(Ui.chip(a, n, c == cv.doc.paperColor) {
-                val wasDark = Paper.isDark(cv.doc.paperColor)
-                cv.doc.paperColor = c; cv.doc.dirty = true; bc(); cv.invalidateCache()
-                if (Paper.isDark(c) != wasDark) {
-                    val ink = if (Paper.isDark(c)) Color.WHITE else 0xFF111827.toInt()
-                    for (t in listOf(Tool.PEN, Tool.PENCIL, Tool.LINE, Tool.CIRCLE, Tool.SHAPE, Tool.TEXT, Tool.POINT, Tool.ANGLE, Tool.LINK, Tool.STAMP, Tool.AXES)) cv.setColor(t, ink)
-                }
-                cv.host?.onStateChanged()
-            })
-        }
-        bc()
-        col.addView(Ui.hscroll(a, colors))
-        AlertDialog.Builder(a).setTitle("Бумага").setView(col).setPositiveButton("Готово", null).show()
-    }
-
-    // ================================================================== экспорт
-
-    fun export(a: MainActivity, selOnly: Boolean = false) {
-        val cv = a.canvas
-        val col = column(a)
-        var format = "png"
-        var onlySel = selOnly && cv.selection.isNotEmpty()
-        var paper = true
-        var transparent = false
-        var scale = 2f
-        val formats = Ui.wrapRow(a)
-        val opts = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        fun build() {
-            formats.removeAllViews()
-            for ((k, n) in listOf("png" to "PNG (картинка)", "svg" to "SVG (вектор)", "pdf" to "PDF", "json" to "Проект (.json)")) formats.addView(Ui.chip(a, n, k == format) { format = k; build() })
-            opts.removeAllViews()
-            if (format != "json") {
-                if (cv.selection.isNotEmpty()) opts.addView(Ui.switch(a, "Только выделенное (${cv.selection.size})", onlySel) { onlySel = it })
-                opts.addView(Ui.switch(a, "С разлиновкой бумаги", paper) { paper = it })
-                if (format != "pdf") opts.addView(Ui.switch(a, "Прозрачный фон", transparent) { transparent = it })
-                if (format == "png") {
-                    val sc = Ui.wrapRow(a)
-                    fun bs() { sc.removeAllViews(); for (s in listOf(1f, 2f, 3f, 4f)) sc.addView(Ui.chip(a, "×${s.toInt()}", s == scale) { scale = s; bs() }) }
-                    bs()
-                    opts.addView(Ui.labeled(a, "Качество (масштаб)", sc))
-                }
-            } else opts.addView(Ui.text(a, "Полная копия холста для переноса на другое устройство или резервной копии. Открывается через «Мои холсты → Импорт».", 13f, Ui.MUTED))
-        }
-        build()
-        col.addView(Ui.hscroll(a, formats))
-        col.addView(opts)
-        AlertDialog.Builder(a).setTitle("Экспорт").setView(col)
-            .setPositiveButton("Сохранить в файл…") { _, _ -> a.exportToFile(MainActivity.PendingExport(format, onlySel, paper, transparent, scale)) }
-            .setNeutralButton("Поделиться") { _, _ -> a.share(MainActivity.PendingExport(format, onlySel, paper, transparent, scale)) }
-            .setNegativeButton("Отмена", null).show()
-    }
-
     fun quickPng(a: MainActivity) {
         a.exportToFile(MainActivity.PendingExport("png", a.canvas.selection.isNotEmpty(), true, false, 2f))
     }
@@ -1420,9 +1172,9 @@ object Dialogs {
         col.addView(info)
         col.addView(Ui.seek(a, 120, p.palmSize.toInt()) { p.palmSize = max(4f, it.toFloat()); info.text = "Порог: ${p.palmSize.toInt()} px — касания меньше считаются пером" })
         col.addView(Ui.header(a, "Рука"))
-        col.addView(Ui.switch(a, "Заблокировать холст: рука не двигает и не масштабирует", p.canvasLock) { p.canvasLock = it; a.canvas.host?.onStateChanged() })
+        col.addView(Ui.switch(a, "Заблокировать лист: рука не двигает и не масштабирует", p.canvasLock) { p.canvasLock = it; a.canvas.host?.onStateChanged() })
         col.addView(Ui.switch(a, "Игнорировать ладонь (крупные касания)", p.palmReject) { p.palmReject = it })
-        col.addView(Ui.switch(a, "Один палец двигает холст", p.fingerPan) { p.fingerPan = it })
+        col.addView(Ui.switch(a, "Один палец двигает лист", p.fingerPan) { p.fingerPan = it })
         col.addView(Ui.switch(a, "Касание 2 пальцами — отменить, 3 — повторить", p.gestureUndo) { p.gestureUndo = it })
         col.addView(Ui.text(a, "Жест отмены выключен по умолчанию: рукой его легко задеть случайно. Отменять удобнее кнопкой пера (двойное нажатие) или кнопкой ↶ (удерживайте для быстрой отмены).", 12f, Ui.MUTED))
         col.addView(Ui.button(a, "Сбросить автоопределение стилуса") { p.stylusSeen = false; a.canvas.host?.onStateChanged(); a.toast("Сброшено") })
@@ -1477,14 +1229,14 @@ object Dialogs {
         col.addView(Ui.switch(a, "Показывать длины отрезков", p.showLengths) { p.showLengths = it })
 
         col.addView(Ui.header(a, "ИНТЕРФЕЙС"))
-        col.addView(Ui.switch(a, "Панель инструментов справа (для левшей)", p.leftHanded) { p.leftHanded = it; a.applyHandedness() })
+        col.addView(Ui.switch(a, "Для левшей: карточка графика слева", p.leftHanded) { p.leftHanded = it; a.applyHandedness() })
         col.addView(Ui.switch(a, "Не гасить экран", p.keepScreenOn) {
             p.keepScreenOn = it
             if (it) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         })
 
         col.addView(Ui.header(a, "ГОРЯЧИЕ КЛАВИШИ"))
-        col.addView(Ui.text(a, "Ctrl+Z / Ctrl+Y — отмена/повтор, Ctrl+C / X / V — копировать, вырезать, вставить (между холстами), Ctrl+D — дублировать, Del — удалить, P ручка, B карандаш, M маркер, E ластик, S выделение, L линейка, C окружность, R фигуры, T текст, X точка, A оси, +/− масштаб, 0 — показать всё.", 12f, Ui.MUTED))
+        col.addView(Ui.text(a, "Ctrl+Z / Ctrl+Y — отмена/повтор, Ctrl+C / X / V — копировать, вырезать, вставить (между листами), Ctrl+D — дублировать, Del — удалить, P ручка, B карандаш, M маркер, E ластик, S выделение, L линейка, C окружность, R фигуры, T текст, X точка, A оси, +/− масштаб, 0 — показать всё.", 12f, Ui.MUTED))
         val ver = try { a.packageManager.getPackageInfo(a.packageName, 0).versionName } catch (e: Exception) { "" }
         col.addView(Ui.text(a, "PaintPhyMath $ver", 12f, Ui.MUTED).apply { setPadding(0, dpi(a, 12f), 0, 0) })
 
@@ -1497,73 +1249,91 @@ object Dialogs {
     // ================================================================== документы
 
     fun documents(a: MainActivity) {
-        val dlg = Dialog(a, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
-        val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFFF1F2F7.toInt()) }
+        val dlg = Dialog(a, android.R.style.Theme_Material_Light_NoActionBar)
+        val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.CARD) }
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.BAR); setPadding(dpi(a, 8f), 0, dpi(a, 8f), 0)
+            setBackgroundColor(Color.WHITE); setPadding(dpi(a, 16f), 0, dpi(a, 12f), 0)
         }
-        bar.addView(Ui.iconButton(a, "close", Color.WHITE) { dlg.dismiss() })
-        bar.addView(Ui.text(a, "Мои холсты", 18f, Color.WHITE, true).apply { setPadding(dpi(a, 8f), 0, 0, 0) }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        bar.addView(Ui.button(a, "Импорт") { dlg.dismiss(); a.importProject() })
-        bar.addView(Ui.button(a, "+ Новый холст", true) { dlg.dismiss(); a.newDoc() })
-        root.addView(bar, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 58f)))
-        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 12f), dpi(a, 12f), dpi(a, 12f), dpi(a, 12f)) }
+        var tab = 0
+        var query = ""
+        val tabs = Ui.wrapRow(a)
+        bar.addView(Ui.text(a, "Записи", 18f, Ui.TEXT, true).apply { setPadding(0, 0, dpi(a, 14f), 0) })
+        bar.addView(Ui.hscroll(a, tabs), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val search = Ui.input(a, "Поиск", "").apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setPadding(dpi(a, 10f), 0, dpi(a, 10f), 0); gravity = Gravity.CENTER_VERTICAL; setSingleLine() }
+        bar.addView(search, LinearLayout.LayoutParams(dpi(a, if (a.resources.configuration.screenWidthDp >= 840) 200f else 130f), dpi(a, 38f)).apply { setMargins(dpi(a, 8f), 0, dpi(a, 4f), 0) })
+        bar.addView(Ui.iconButton(a, "folder", Ui.MUTED, 40f) { dlg.dismiss(); a.importProject() }.withHint("Открыть файл записи"))
+        bar.addView(Ui.button(a, "Новая", true) { dlg.dismiss(); a.newDoc() }.apply { setPadding(dpi(a, 16f), dpi(a, 8f), dpi(a, 16f), dpi(a, 8f)) })
+        root.addView(bar, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 52f)))
+        root.addView(View(a).apply { setBackgroundColor(Ui.SEP) }, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 1f)))
+        val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(a, 12f), dpi(a, 10f), dpi(a, 12f), dpi(a, 12f)) }
         root.addView(ScrollView(a).apply { addView(list) }, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+        var metas = a.store.list()
+        val fmt = java.text.SimpleDateFormat("d MMM", java.util.Locale("ru"))
 
+        lateinit var reload: () -> Unit
+        fun actions(m: DocStore.Meta) {
+            AlertDialog.Builder(a).setTitle(m.name).setItems(arrayOf("Переименовать", "Копия", "Удалить")) { _, k ->
+                when (k) {
+                    0 -> rename(a, "Название", m.name) { n -> if (n.isNotBlank()) { a.renameNote(m.id, n); reload() } }
+                    1 -> { a.store.duplicate(m.id); reload() }
+                    2 -> AlertDialog.Builder(a).setTitle("Удалить «${m.name}»?").setPositiveButton("Удалить") { _, _ ->
+                        val open = m.id == a.store.base(a.canvas.doc.id)
+                        a.store.delete(m.id)
+                        if (open) { dlg.dismiss(); a.newDoc(false) } else reload()
+                    }.setNegativeButton("Отмена", null).show()
+                }
+            }.show()
+        }
         fun build() {
             list.removeAllViews()
-            val metas = a.store.list()
-            val w = a.resources.displayMetrics.widthPixels
-            val cardW = dpi(a, 210f)
-            val cols = max(2, w / (cardW + dpi(a, 12f)))
+            val key = listOf("", "matan", "angem", "phys")[tab]
+            val shown = metas.filter { (key.isEmpty() || key in it.subjects) && (query.isBlank() || it.name.contains(query.trim(), true)) }
+            val cols = max(2, a.resources.displayMetrics.widthPixels / dpi(a, 200f))
             var row: LinearLayout? = null
-            val fmt = java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale("ru"))
-            metas.forEachIndexed { i, m ->
+            shown.forEachIndexed { i, m ->
                 if (i % cols == 0) { row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }; list.addView(row) }
+                val on = m.id == a.store.base(a.canvas.doc.id)
                 val card = LinearLayout(a).apply {
                     orientation = LinearLayout.VERTICAL
-                    background = Ui.ripple(Ui.round(if (m.id == a.canvas.doc.id) Ui.ACCENT_SOFT else Color.WHITE, Ui.dp(a, 16f)), Ui.dp(a, 16f))
-                    elevation = Ui.dp(a, 2f)
-                    setPadding(dpi(a, 8f), dpi(a, 8f), dpi(a, 8f), dpi(a, 10f))
+                    background = Ui.ripple(Ui.round(Color.WHITE, Ui.dp(a, 10f), dpi(a, 1f), if (on) Ui.ACCENT else Ui.SEP), Ui.dp(a, 10f))
+                    setPadding(dpi(a, 1f), dpi(a, 1f), dpi(a, 1f), dpi(a, 8f))
                     isClickable = true
                     setOnClickListener { dlg.dismiss(); a.openDocById(m.id) }
-                    setOnLongClickListener {
-                        AlertDialog.Builder(a).setTitle(m.name).setItems(arrayOf("Открыть", "Переименовать", "Дублировать", "Удалить")) { _, k ->
-                            when (k) {
-                                0 -> { dlg.dismiss(); a.openDocById(m.id) }
-                                1 -> rename(a, "Название", m.name) { n ->
-                                    if (m.id == a.canvas.doc.id) { a.canvas.doc.name = n; a.canvas.doc.dirty = true; a.saveNow(false); a.openDoc(a.canvas.doc) } else a.store.rename(m.id, n)
-                                    build()
-                                }
-                                2 -> { a.store.duplicate(m.id); build() }
-                                3 -> AlertDialog.Builder(a).setTitle("Удалить «${m.name}»?").setPositiveButton("Удалить") { _, _ ->
-                                    a.store.delete(m.id)
-                                    if (m.id == a.canvas.doc.id) { dlg.dismiss(); a.newDoc() } else build()
-                                }.setNegativeButton("Отмена", null).show()
-                            }
-                        }.show()
-                        true
-                    }
+                    setOnLongClickListener { actions(m); true }
                 }
                 val img = ImageView(a).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    background = Ui.round(0xFFF8FAFC.toInt(), Ui.dp(a, 10f))
+                    setPadding(dpi(a, 4f), dpi(a, 4f), dpi(a, 4f), dpi(a, 4f))
                     if (m.thumb.exists()) setImageBitmap(BitmapFactory.decodeFile(m.thumb.absolutePath))
                 }
-                card.addView(img, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 130f)))
-                card.addView(Ui.text(a, m.name, 14f, Ui.TEXT, true).apply { maxLines = 1; setPadding(dpi(a, 2f), dpi(a, 6f), 0, 0) })
-                card.addView(Ui.text(a, fmt.format(java.util.Date(m.modified)), 11f, Ui.MUTED).apply { setPadding(dpi(a, 2f), 0, 0, 0) })
-                row!!.addView(card, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { setMargins(dpi(a, 6f), dpi(a, 6f), dpi(a, 6f), dpi(a, 6f)) })
+                card.addView(img, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 104f)))
+                card.addView(View(a).apply { setBackgroundColor(Ui.SEP) }, LinearLayout.LayoutParams(Ui.MATCH, dpi(a, 1f)))
+                val foot = Ui.wrapRow(a).apply { setPadding(dpi(a, 10f), dpi(a, 6f), 0, 0) }
+                val tx = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+                tx.addView(Ui.text(a, m.name, 14f, Ui.TEXT).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                tx.addView(Ui.text(a, fmt.format(java.util.Date(m.modified)) + if (m.pages > 1) " · ${m.pages} стр." else "", 13f, Ui.MUTED))
+                foot.addView(tx, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+                foot.addView(Ui.iconButton(a, "more", Ui.MUTED, 34f) { actions(m) }.withHint("Переименовать, копия, удалить"))
+                card.addView(foot)
+                row!!.addView(card, LinearLayout.LayoutParams(0, Ui.WRAP, 1f).apply { setMargins(dpi(a, 5f), dpi(a, 5f), dpi(a, 5f), dpi(a, 5f)) })
             }
-            val rem = if (metas.isEmpty()) 0 else (cols - metas.size % cols) % cols
-            for (k in 0 until rem) row?.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dpi(a, 6f), 0, dpi(a, 6f), 0) })
-            if (metas.isEmpty()) list.addView(Ui.text(a, "Пока нет сохранённых холстов", 15f, Ui.MUTED))
-            list.addView(Ui.text(a, "Долгое нажатие на карточку — переименовать, дублировать, удалить.", 12f, Ui.MUTED).apply { setPadding(dpi(a, 6f), dpi(a, 12f), 0, 0) })
+            val rem = if (shown.isEmpty()) 0 else (cols - shown.size % cols) % cols
+            for (k in 0 until rem) row?.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dpi(a, 5f), 0, dpi(a, 5f), 0) })
+            if (shown.isEmpty()) list.addView(Ui.text(a, if (metas.isEmpty()) "Записей пока нет" else "Ничего не найдено", 14f, Ui.MUTED).apply { setPadding(dpi(a, 8f), dpi(a, 16f), 0, 0) })
         }
-        build()
+        fun buildTabs() {
+            tabs.removeAllViews()
+            listOf("Все", "Матан", "Ангем", "Физика").forEachIndexed { i, s -> tabs.addView(Ui.chip(a, s, i == tab) { tab = i; buildTabs(); build() }) }
+        }
+        reload = { metas = a.store.list(); build() }
+        Ui.onText(search) { query = it; build() }
+        buildTabs(); build()
+        root.isFocusableInTouchMode = true
         dlg.setContentView(root)
+        dlg.window?.let { a.lightBars(it) }
         dlg.show()
+        root.requestFocus()
     }
 }
 

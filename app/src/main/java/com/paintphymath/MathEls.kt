@@ -193,6 +193,7 @@ class PlotEl() : El() {
     var shadeA = Float.NaN
     var shadeB = Float.NaN
     var tangentAt = Float.NaN
+    var zeros = false
     var solX = Float.NaN
     var solY = Float.NaN
 
@@ -268,6 +269,11 @@ class PlotEl() : El() {
                 for (i in 0..n) { val x = a + (b - a) * i / n; v["x"] = x; tr.add(x, c.eval(v)) }
                 g.path(tr.p, color, lw, 0, d)
                 if (!tangentAt.isNaN()) drawTangent(g, ax, v, tangentAt.toDouble())
+                if (zeros) for (z in roots(ax.xMin.toDouble(), ax.xMax.toDouble())) {
+                    val q = ax.toWorld(z, 0.0)
+                    g.circle(q.x, q.y, 4f, 0, 0f, color)
+                    label(g, Expr.fmt(z, 2), q.x + 4, q.y - 14, 14f, color)
+                }
                 if (showLabel) drawEqLabel(g, ax, label.ifBlank { "y = " + pretty(e1) }) { xx -> f(xx, v) }
             }
             PARAM, POLAR -> {
@@ -330,6 +336,48 @@ class PlotEl() : El() {
         }
     }
 
+    /** Нули функции на отрезке (не больше 24). */
+    fun roots(lo: Double, hi: Double): List<Double> {
+        compile()
+        if (c1 == null || hi <= lo) return emptyList()
+        val v = vars()
+        val out = ArrayList<Double>()
+        val n = 1200; val h = (hi - lo) / n
+        val eps = h * 0.6
+        fun put(x: Double) { if (out.size < 24 && out.none { abs(it - x) < eps }) out.add(if (abs(x) < 1e-9) 0.0 else x) }
+        val ys = DoubleArray(n + 1) { f(lo + it * h, v) }
+        for (i in 0..n) {
+            if (ys[i] == 0.0) { put(lo + i * h); continue }
+            if (i == n) break
+            val a = ys[i]; val b = ys[i + 1]
+            if (a.isNaN() || b.isNaN() || b == 0.0) continue
+            if (a * b < 0) {
+                var l = lo + i * h; var r = l + h; var fl = a
+                repeat(60) { val m = (l + r) / 2; val fm = f(m, v); if (fl * fm <= 0) r = m else { l = m; fl = fm } }
+                val x = (l + r) / 2
+                // разрыв (как у tg x) — не корень
+                if (abs(f(x, v)) < max(abs(a), abs(b))) put(x)
+            } else if (i > 0 && !ys[i - 1].isNaN() && abs(a) <= abs(ys[i - 1]) && abs(a) <= abs(b) && ys[i - 1] * a > 0) {
+                // касание оси: ищем минимум |f|
+                var l = lo + (i - 1) * h; var r = lo + (i + 1) * h
+                repeat(80) { val p = l + (r - l) / 3; val q = r - (r - l) / 3; if (abs(f(p, v)) < abs(f(q, v))) r = q else l = p }
+                val x = (l + r) / 2
+                if (abs(f(x, v)) < 1e-9) put(x)
+            }
+        }
+        return out.sorted()
+    }
+
+    fun slopeAt(x: Double): Double { compile(); val v = vars(); val h = 1e-5 * max(1.0, abs(x)); val k = (f(x + h, v) - f(x - h, v)) / (2 * h); return if (abs(k) < 1e-7) 0.0 else k }
+
+    fun integral(a: Double, b: Double): Double {
+        compile()
+        val v = vars(); val m = 1000; val h = (b - a) / m
+        var s = f(a, v) + f(b, v)
+        for (i in 1 until m) s += f(a + i * h, v) * (if (i % 2 == 1) 4 else 2)
+        return s * h / 3
+    }
+
     private fun pretty(s: String) = s.replace("*", "·").replace("sqrt", "√")
 
     private fun drawEqLabel(g: Gfx, ax: AxesEl, s: String, fn: (Double) -> Double) {
@@ -375,7 +423,7 @@ class PlotEl() : El() {
     private fun drawTangent(g: Gfx, ax: AxesEl, v: HashMap<String, Double>, x0: Double) {
         val h = 1e-5 * max(1.0, abs(x0))
         val y0 = f(x0, v)
-        val k = (f(x0 + h, v) - f(x0 - h, v)) / (2 * h)
+        val k = ((f(x0 + h, v) - f(x0 - h, v)) / (2 * h)).let { if (abs(it) < 1e-7) 0.0 else it }
         if (y0.isNaN() || k.isNaN()) return
         val tc = Color.rgb(220, 38, 38)
         val c = Geo.clip(ax.xMin.toDouble(), y0 + k * (ax.xMin - x0), ax.xMax.toDouble(), y0 + k * (ax.xMax - x0),
@@ -697,7 +745,7 @@ class PlotEl() : El() {
         o.put("ax", axesId); o.put("k", kind); o.put("e1", e1); o.put("e2", e2)
         o.put("r", farr(floatArrayOf(t0, t1, shadeA, shadeB, tangentAt, solX, solY).map { if (it.isNaN()) -9.99e30f else it }.toFloatArray(), precise = true))
         o.put("pr", params); o.put("d", farr(data, precise = true)); o.put("fit", fit); o.put("m", farr(m, precise = true)); o.put("sl", showLabel)
-        o.put("lb", label); o.put("ds", dash)
+        o.put("lb", label); o.put("ds", dash); if (zeros) o.put("z", true)
     }
 
     override fun read(o: JSONObject) {
@@ -706,7 +754,7 @@ class PlotEl() : El() {
         if (r.size >= 7) { t0 = r[0]; t1 = r[1]; shadeA = r[2]; shadeB = r[3]; tangentAt = r[4]; solX = r[5]; solY = r[6] }
         params = o.optString("pr"); data = rfarr(o.optJSONArray("d")); fit = o.optInt("fit")
         m = rfarr(o.optJSONArray("m")).let { if (it.size == 4) it else floatArrayOf(1f, 0f, 0f, 1f) }
-        showLabel = o.optBoolean("sl", true); label = o.optString("lb"); dash = o.optBoolean("ds")
+        showLabel = o.optBoolean("sl", true); label = o.optString("lb"); dash = o.optBoolean("ds"); zeros = o.optBoolean("z")
         invalidateCache()
     }
 }

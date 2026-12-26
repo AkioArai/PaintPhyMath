@@ -8,8 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Документ = бесконечный холст + история изменений. */
-class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String = "Новый холст") {
+/** Документ = бесконечный лист + история изменений. */
+class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String = "Новая запись") {
     val els = ArrayList<El>()
     /** 0 чистый, 1 клетка, 2 точки, 3 линейка, 4 миллиметровка, 5 полярная сетка */
     var paper = 1
@@ -47,7 +47,7 @@ class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String
     /** Зависимые элементы: связи и графики, ссылающиеся на указанные id. */
     fun dependents(ids: Set<Long>): List<El> = els.filter {
         (it is LinkEl && (it.from in ids || it.to in ids)) || (it is PlotEl && it.axesId in ids) ||
-            (it is StringEl && it.ids.any { i -> i in ids })
+            (it is StringEl && it.ids.any { i -> i in ids }) || (it is ForcesEl && it.body in ids)
     }
 
     private fun record(ch: Change) {
@@ -56,6 +56,9 @@ class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String
         redoStack.clear()
         touched()
     }
+
+    /** Отметить изменение, которое не попадает в историю (бумага, название). */
+    fun touch() = touched()
 
     private fun touched() {
         modified = System.currentTimeMillis()
@@ -208,7 +211,7 @@ class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String
 
     companion object {
         fun fromJson(o: JSONObject): Doc {
-            val d = Doc(o.optString("id", "doc_" + System.currentTimeMillis()), o.optString("name", "Холст"))
+            val d = Doc(o.optString("id", "doc_" + System.currentTimeMillis()), o.optString("name", "Запись"))
             d.paper = o.optInt("paper", 1); d.paperColor = o.optInt("pc", Color.WHITE)
             d.created = o.optLong("created", System.currentTimeMillis()); d.modified = o.optLong("modified", d.created)
             o.optJSONArray("view")?.let {
@@ -228,18 +231,64 @@ class Doc(var id: String = "doc_" + System.currentTimeMillis(), var name: String
 class DocStore(ctx: Context) {
     private val dir = File(ctx.filesDir, "docs").apply { mkdirs() }
 
-    data class Meta(val id: String, val name: String, val modified: Long, val thumb: File)
+    class Meta(val id: String, val name: String, val modified: Long, val thumb: File, val pages: Int, val subjects: Set<String>)
 
-    fun list(): List<Meta> = dir.listFiles { f -> f.name.endsWith(".json") }?.mapNotNull { f ->
-        try {
-            // читаем только заголовок, не разбирая все элементы
-            val text = f.readText()
-            val o = JSONObject(text)
-            Meta(o.optString("id"), o.optString("name"), o.optLong("modified"), File(dir, o.optString("id") + ".png"))
-        } catch (e: Exception) { null }
-    }?.sortedByDescending { it.modified } ?: emptyList()
+    /** Запись — это файл «id.json» и её страницы «id~2.json», «id~3.json»… */
+    fun base(id: String) = id.substringBefore('~')
+
+    private fun pageNo(id: String) = id.substringAfter('~', "1").toIntOrNull() ?: 1
+
+    fun pages(id: String): List<String> {
+        val b = base(id)
+        val l = dir.list()?.filter { it.endsWith(".json") }?.map { it.removeSuffix(".json") }?.filter { base(it) == b } ?: emptyList()
+        return (l + b).distinct().sortedBy { pageNo(it) }
+    }
+
+    fun newPageId(id: String) = base(id) + "~" + (pages(id).maxOf { pageNo(it) } + 1)
+
+    /** Удалить страницу; возвращает id страницы, которую нужно открыть вместо неё. */
+    fun deletePage(id: String): String? {
+        val all = pages(id)
+        if (all.size < 2) return null
+        if (id != base(id)) { delete1(id); return all[(all.indexOf(id) - 1).coerceAtLeast(0)] }
+        // первая страница хранит название записи — на её место встаёт следующая
+        val next = load(all[1]) ?: return null
+        next.id = id
+        save(next, null)
+        delete1(all[1])
+        return id
+    }
+
+    fun list(): List<Meta> {
+        val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
+        return files.groupBy { base(it.name.removeSuffix(".json")) }.mapNotNull { (id, group) ->
+            try {
+                val head = group.firstOrNull { it.name == "$id.json" } ?: return@mapNotNull null
+                var name = ""; var modified = 0L
+                val subj = HashSet<String>()
+                for (f in group) {
+                    val text = f.readText()
+                    val o = JSONObject(text)
+                    if (f === head) name = o.optString("name")
+                    modified = maxOf(modified, o.optLong("modified"))
+                    val els = o.optJSONArray("els") ?: JSONArray()
+                    for (i in 0 until els.length()) {
+                        val e = els.optJSONObject(i) ?: continue
+                        when (e.optString("t")) {
+                            "plot" -> subj.add("matan")
+                            "axes", "point", "angle" -> subj.add("angem")
+                            "string", "forces" -> subj.add("phys")
+                            "stamp" -> subj.add(if (Stamps.def(e.optString("k")).cat == "Стереометрия") "angem" else "phys")
+                        }
+                    }
+                }
+                Meta(id, name, modified, File(dir, "$id.png"), group.size, subj)
+            } catch (e: Exception) { null }
+        }.sortedByDescending { it.modified }
+    }
 
     fun load(id: String): Doc? = try {
+        io.submit {}.get()
         Doc.fromJson(JSONObject(File(dir, "$id.json").readText()))
     } catch (e: Exception) { null }
 
@@ -271,24 +320,29 @@ class DocStore(ctx: Context) {
 
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    fun delete(id: String) {
+    fun delete(id: String) { for (p in pages(id)) delete1(p) }
+
+    private fun delete1(id: String) = io.submit {
         File(dir, "$id.json").delete()
         File(dir, "$id.png").delete()
-    }
+    }.get()
 
     fun rename(id: String, name: String) {
-        val d = load(id) ?: return
-        d.name = name
-        save(d, null)
+        for (p in pages(id)) {
+            val d = load(p) ?: continue
+            d.name = name
+            save(d, null)
+        }
     }
 
-    fun duplicate(id: String): String? {
-        val d = load(id) ?: return null
-        val copy = Doc.fromJson(d.toJson())
-        copy.id = "doc_" + System.currentTimeMillis()
-        copy.name = d.name + " (копия)"
-        save(copy, null)
-        File(dir, "$id.png").takeIf { it.exists() }?.copyTo(File(dir, copy.id + ".png"), true)
-        return copy.id
+    fun duplicate(id: String) {
+        val nb = "doc_" + System.currentTimeMillis()
+        for (p in pages(id)) {
+            val d = load(p) ?: continue
+            d.id = nb + p.removePrefix(base(id))
+            d.name += " (копия)"
+            save(d, null)
+        }
+        File(dir, base(id) + ".png").takeIf { it.exists() }?.copyTo(File(dir, "$nb.png"), true)
     }
 }

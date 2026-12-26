@@ -77,6 +77,7 @@ abstract class El {
             "stamp" -> StampEl()
             "link" -> LinkEl()
             "string" -> StringEl()
+            "forces" -> ForcesEl()
             "table" -> TableEl()
             "image" -> ImageEl()
             else -> null
@@ -433,11 +434,43 @@ class CircleEl() : El() {
     var unitName = "см"
     var label = ""
 
-    val isCircle get() = abs(rx - ry) < 0.5f
+    /** Дуга: начальный угол и размах в радианах; размах 0 — целая окружность. */
+    var a0 = 0f
+    var sweep = 0f
+
+    val isArc get() = sweep != 0f
+    val isCircle get() = !isArc && abs(rx - ry) < 0.5f
+
+    fun arcPoint(t: Float): PointF {
+        val a = a0 + sweep * t
+        val x = rx * cos(a); val y = ry * sin(a)
+        return PointF(cx + x * cos(rot) - y * sin(rot), cy + x * sin(rot) + y * cos(rot))
+    }
+
+    /** Дуга через три точки: начало, середина, конец. */
+    fun setArc(ax: Float, ay: Float, mx0: Float, my0: Float, bx: Float, by: Float) {
+        var mx = mx0; var my = my0
+        val l = Geo.dist(ax, ay, bx, by).coerceAtLeast(1e-3f)
+        val nx = (by - ay) / l; val ny = -(bx - ax) / l
+        val dev = (mx - ax) * nx + (my - ay) * ny
+        if (abs(dev) < l * 0.02f) { val k = l * 0.02f * (if (dev < 0) -1f else 1f) - dev; mx += nx * k; my += ny * k }
+        val d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+        if (abs(d) < 1e-6f) return
+        val a2 = ax * ax + ay * ay; val m2 = mx * mx + my * my; val b2 = bx * bx + by * by
+        cx = (a2 * (my - by) + m2 * (by - ay) + b2 * (ay - my)) / d
+        cy = (a2 * (bx - mx) + m2 * (ax - bx) + b2 * (mx - ax)) / d
+        rx = Geo.dist(cx, cy, ax, ay); ry = rx; rot = 0f; showCenter = false
+        val full = 2 * PI.toFloat()
+        fun norm(v: Float) = ((v % full) + full) % full
+        a0 = atan2(ay - cy, ax - cx)
+        val toEnd = norm(atan2(by - cy, bx - cx) - a0)
+        val toMid = norm(atan2(my - cy, mx - cx) - a0)
+        sweep = if (toMid <= toEnd) toEnd else toEnd - full
+    }
 
     override fun draw(g: Gfx, ctx: DrawCtx) {
-        val p = GPath().apply { addEllipse(cx, cy, rx, ry, rot) }
-        g.path(p, color, width, fill, if (dash) width * 3.5f + 4f else 0f)
+        val p = GPath().apply { if (isArc) addArc(cx, cy, rx, ry, rot, a0.toDouble(), (a0 + sweep).toDouble(), true) else addEllipse(cx, cy, rx, ry, rot) }
+        g.path(p, color, width, if (isArc) 0 else fill, if (dash) width * 3.5f + 4f else 0f)
         if (showCenter) g.circle(cx, cy, 1.6f + width * 0.6f, 0, 0f, color)
         if (showRadius && isCircle) {
             val a = -PI.toFloat() / 5
@@ -447,12 +480,19 @@ class CircleEl() : El() {
             label(g, s, (cx + ex) / 2 + 14, (cy + ey) / 2 - 14, 13f + width, color, withAlpha(ctx.paperColor, 0.75f))
         }
         if (label.isNotBlank()) {
-            val a = -PI.toFloat() * 0.75f
+            val a = if (isArc) a0 + sweep / 2 + rot else -PI.toFloat() * 0.75f
             label(g, label, cx + (rx + 14 + width) * cos(a), cy + (ry + 14 + width) * sin(a), 16f + width * 1.5f, color)
         }
     }
 
     override fun bounds(ctx: DrawCtx): RectF {
+        if (isArc) {
+            val f = arcPoint(0f); val b = RectF(f.x, f.y, f.x, f.y)
+            for (k in 1..48) { val q = arcPoint(k / 48f); b.union(q.x, q.y) }
+            b.inset(-width - 4, -width - 4)
+            if (label.isNotBlank()) b.inset(-30f, -30f)
+            return b
+        }
         val r = max(rx, ry) + width + 4
         return RectF(cx - r, cy - r, cx + r, cy + r).also { if (label.isNotBlank()) it.inset(-30f, -30f) }
     }
@@ -461,6 +501,11 @@ class CircleEl() : El() {
         val c = cos(-rot); val s = sin(-rot)
         val dx = x - cx; val dy = y - cy
         val lx = dx * c - dy * s; val ly = dx * s + dy * c
+        if (isArc) {
+            var q = arcPoint(0f)
+            for (i in 1..48) { val n = arcPoint(i / 48f); if (Geo.segDist(x, y, q.x, q.y, n.x, n.y) <= tol + width / 2) return true; q = n }
+            return false
+        }
         val k = sqrt((lx / rx) * (lx / rx) + (ly / ry) * (ly / ry))
         if (fill != 0 && k <= 1f) return true
         return abs(k - 1f) * min(rx, ry) <= tol + width / 2 || (showCenter && Geo.dist(x, y, cx, cy) < tol)
@@ -478,6 +523,7 @@ class CircleEl() : El() {
     }
 
     override fun snapPoints(ctx: DrawCtx): List<PointF> {
+        if (isArc) return listOf(PointF(cx, cy), arcPoint(0f), arcPoint(0.5f), arcPoint(1f))
         val l = arrayListOf(PointF(cx, cy))
         for (k in 0 until 4) {
             val a = rot + k * PI.toFloat() / 2
@@ -489,6 +535,7 @@ class CircleEl() : El() {
 
     override fun write(o: JSONObject) {
         o.put("p", farr(floatArrayOf(cx, cy, rx, ry, rot)))
+        if (isArc) { o.put("a0", a0.toDouble()); o.put("sw", sweep.toDouble()) }
         o.put("f", fill); o.put("d", dash); o.put("sc", showCenter); o.put("sr", showRadius)
         o.put("u", unit.toDouble()); o.put("un", unitName); o.put("lb", label)
     }
@@ -496,6 +543,7 @@ class CircleEl() : El() {
     override fun read(o: JSONObject) {
         val p = rfarr(o.optJSONArray("p"))
         if (p.size >= 5) { cx = p[0]; cy = p[1]; rx = p[2]; ry = p[3]; rot = p[4] }
+        a0 = o.optDouble("a0", 0.0).toFloat(); sweep = o.optDouble("sw", 0.0).toFloat()
         fill = o.optInt("f"); dash = o.optBoolean("d"); showCenter = o.optBoolean("sc", true)
         showRadius = o.optBoolean("sr"); unit = o.optDouble("u", 37.8).toFloat(); unitName = o.optString("un", "см")
         label = o.optString("lb", "")

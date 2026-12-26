@@ -24,14 +24,15 @@ import android.widget.Switch
 import android.widget.TextView
 
 object Ui {
-    const val ACCENT = 0xFF4F46E5.toInt()
-    const val ACCENT_SOFT = 0xFFE0E7FF.toInt()
-    const val BAR = 0xFF15152A.toInt()
-    const val BAR2 = 0xFF232342.toInt()
-    const val TEXT = 0xFF1F2937.toInt()
-    const val MUTED = 0xFF6B7280.toInt()
+    const val ACCENT = 0xFF2E2A8C.toInt()
+    const val ACCENT_SOFT = 0xFFE4E7F8.toInt()
+    const val SEP = 0xFFD9DBE8.toInt()
+    const val FIELD = 0xFFC9CCDE.toInt()
+    const val FORCE = 0xFFC2410C.toInt()
+    const val TEXT = 0xFF1D1B3A.toInt()
+    const val MUTED = 0xFF56556F.toInt()
     const val SURFACE = 0xFFFFFFFF.toInt()
-    const val CARD = 0xFFF5F5FA.toInt()
+    const val CARD = 0xFFF3F4FA.toInt()
 
     fun dp(ctx: Context, v: Float) = v * ctx.resources.displayMetrics.density
     fun dpi(ctx: Context, v: Float) = (v * ctx.resources.displayMetrics.density + 0.5f).toInt()
@@ -73,11 +74,12 @@ object Ui {
     fun chip(ctx: Context, label: String, selected: Boolean, onClick: () -> Unit) = TextView(ctx).apply {
         text = label
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(if (selected) Color.WHITE else TEXT)
+        setTextColor(if (selected) ACCENT else TEXT)
+        if (selected) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
-        val r = dp(ctx, 16f)
-        background = ripple(round(if (selected) ACCENT else CARD, r), r)
-        setPadding(dpi(ctx, 12f), dpi(ctx, 6f), dpi(ctx, 12f), dpi(ctx, 6f))
+        val r = dp(ctx, 9f)
+        background = ripple(round(if (selected) ACCENT_SOFT else CARD, r), r)
+        setPadding(dpi(ctx, 11f), dpi(ctx, 7f), dpi(ctx, 11f), dpi(ctx, 7f))
         layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dpi(ctx, 3f), dpi(ctx, 3f), dpi(ctx, 3f), dpi(ctx, 3f)) }
         isClickable = true
         setOnClickListener { onClick() }
@@ -102,7 +104,7 @@ object Ui {
         setText(value)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         setTextColor(TEXT)
-        background = round(CARD, dp(ctx, 10f), dpi(ctx, 1f), 0xFFE5E7EB.toInt())
+        background = round(Color.WHITE, dp(ctx, 9f), dpi(ctx, 1f), FIELD)
         setPadding(dpi(ctx, 12f), dpi(ctx, 10f), dpi(ctx, 12f), dpi(ctx, 10f))
         inputType = when {
             numeric -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -181,11 +183,11 @@ object Ui {
     class Swatch(ctx: Context, var color: Int, var picked: Boolean, val marker: Boolean = false) : View(ctx) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c: Canvas) {
-            val r = minOf(width, height) / 2f
+            val r = dp(context, 9f) / 0.62f
             val cx = width / 2f; val cy = height / 2f
             if (picked) {
-                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp(context, 2.5f); p.color = ACCENT
-                c.drawCircle(cx, cy, r - dp(context, 1.5f), p)
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp(context, 1.6f); p.color = ACCENT
+                c.drawCircle(cx, cy, dp(context, 12f), p)
             }
             p.style = android.graphics.Paint.Style.FILL
             p.color = color
@@ -211,11 +213,23 @@ object Ui {
         }
     }
 
+    /** Образец толщины: чёрточка (для линий) или кружок (для ластика). */
+    class WidthMark(ctx: Context, private val h: Float, private val picked: Boolean, private val round: Boolean) : View(ctx) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(c: Canvas) {
+            val cx = width / 2f; val cy = height / 2f
+            if (picked) { p.color = ACCENT_SOFT; val r = dp(context, 16f); c.drawRoundRect(cx - r, cy - r, cx + r, cy + r, r / 2, r / 2, p) }
+            p.color = if (picked) ACCENT else TEXT
+            val t = dp(context, h) / 2
+            if (round) c.drawCircle(cx, cy, t.coerceAtLeast(dp(context, 2.5f)), p) else { val l = dp(context, 9f); c.drawRoundRect(cx - l, cy - t, cx + l, cy + t, t, t, p) }
+        }
+    }
+
     fun frameLp(w: Int, h: Int, gravity: Int) = FrameLayout.LayoutParams(w, h, gravity)
 
     /** Вертикальный разделитель для панелей. */
     fun vsep(ctx: Context) = View(ctx).apply {
-        setBackgroundColor(0xFFE5E7EB.toInt())
+        setBackgroundColor(SEP)
         layoutParams = LinearLayout.LayoutParams(dpi(ctx, 1f), dpi(ctx, 24f)).apply { setMargins(dpi(ctx, 4f), 0, dpi(ctx, 4f), 0) }
     }
 

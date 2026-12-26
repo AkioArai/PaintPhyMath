@@ -27,7 +27,7 @@ class Prefs(ctx: Context) {
     var hoverCursor: Boolean get() = b("hoverCursor", true); set(v) = put("hoverCursor", v)
     /** Касание 2 пальцами — отмена, 3 — повтор. По умолчанию выключено: легко задеть рукой. */
     var gestureUndo: Boolean get() = b("gestureUndo2", false); set(v) = put("gestureUndo2", v)
-    /** Холст заблокирован от пальцев: не двигается и не масштабируется рукой. */
+    /** Лист заблокирован от пальцев: не двигается и не масштабируется рукой. */
     /** Раздел: 0 матанализ, 1 аналитическая геометрия и линейная алгебра, 2 физика, 3 свободное рисование; −1 — ещё не выбран. */
     var section: Int get() = i("section", -1); set(v) = put("section", v)
     var canvasLock: Boolean get() = b("canvasLock", false); set(v) = put("canvasLock", v)
@@ -94,10 +94,10 @@ class Prefs(ctx: Context) {
             A_NEXT_COLOR to "Следующий цвет",
             A_RULER to "Показать / скрыть линейку",
             A_PROTRACTOR to "Показать / скрыть транспортир",
-            A_LOCK to "Заблокировать / разблокировать холст",
+            A_LOCK to "Заблокировать / разблокировать лист",
             A_PASTE to "Вставить скопированное",
             A_LASER to "Лазерная указка",
-            A_TEMP_PAN to "Двигать холст, пока кнопка зажата",
+            A_TEMP_PAN to "Двигать лист, пока кнопка зажата",
             A_FIT to "Показать всё",
             A_QUICK_PNG to "Быстрый экспорт PNG",
             A_TOGGLE_UI to "Скрыть / показать панели",

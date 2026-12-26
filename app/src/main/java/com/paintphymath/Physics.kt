@@ -35,7 +35,8 @@ class StringEl() : El() {
         var inP = PointF(); var outP = PointF()
     }
 
-    class Geom(val path: GPath, val pts: List<PointF>, val arrows: List<FloatArray>)
+    /** owners[i] — тело, к которому приложена стрелка arrows[i]. */
+    class Geom(val path: GPath, val pts: List<PointF>, val arrows: List<FloatArray>, val owners: List<Long>)
 
     private fun wheelOf(e: El): FloatArray? = when (e) {
         is StampEl -> e.wheelWorld()
@@ -151,21 +152,22 @@ class StringEl() : El() {
             }
         }
         // стрелки натяжения: от каждого тела (не блока и не опоры) вдоль нити
+        val owners = ArrayList<Long>()
         for (i in 0 until n) {
             val nd = nodes[i]
             if (nd.wheel != null) continue
             if (nd.e is StampEl && (nd.e as StampEl).kind in Stamps.SURFACES) continue
-            if (i > 0) { val p = nodes[i - 1].outP; arrows.add(floatArrayOf(nd.inP.x, nd.inP.y, p.x, p.y)) }
-            if (i < n - 1) { val p = nodes[i + 1].inP; arrows.add(floatArrayOf(nd.outP.x, nd.outP.y, p.x, p.y)) }
+            if (i > 0) { val p = nodes[i - 1].outP; arrows.add(floatArrayOf(nd.inP.x, nd.inP.y, p.x, p.y)); owners.add(nd.e.id) }
+            if (i < n - 1) { val p = nodes[i + 1].inP; arrows.add(floatArrayOf(nd.outP.x, nd.outP.y, p.x, p.y)); owners.add(nd.e.id) }
         }
-        return Geom(path, pts, arrows)
+        return Geom(path, pts, arrows, owners)
     }
 
     override fun draw(g: Gfx, ctx: DrawCtx) {
         val geo = geometry(ctx) ?: return
         g.path(geo.path, color, width)
         if (tension.isNotBlank()) {
-            val red = 0xFFDC2626.toInt()
+            val red = Ui.FORCE
             for (a in geo.arrows) {
                 val dx = a[2] - a[0]; val dy = a[3] - a[1]; val l = hypot(dx, dy)
                 if (l < 4f) continue
@@ -204,4 +206,114 @@ class StringEl() : El() {
         ids = if (a == null) LongArray(0) else LongArray(a.length()) { a.optLong(it) }
         tension = o.optString("T", "")
     }
+}
+
+/**
+ * Силы, приложенные к телу: mg, реакция опоры N, натяжение T и (по желанию) трение.
+ * Направления определяются по тому, на чём стоит тело и какие нити к нему привязаны, и обновляются при перемещении.
+ */
+class ForcesEl() : El() {
+    override val type = "forces"
+    var body = 0L
+    var friction = false
+
+    init { width = 2.4f; color = Ui.FORCE }
+
+    override val movable get() = false
+
+    class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val name: String)
+
+    /** Нормаль опоры под телом (единичный вектор «от опоры»); null — опоры нет. */
+    private fun support(b: StampEl, ctx: DrawCtx): PointF? {
+        val a = Math.toRadians(b.rot.toDouble())
+        val up = PointF(sin(a).toFloat(), -cos(a).toFloat())
+        val turned = abs(sin(a)) > 0.05
+        for (e in ctx.doc.els) {
+            if (e !is StampEl || e === b || abs(e.rot) > 0.5f) continue
+            val l = e.cx - e.w / 2; val t = e.cy - e.h / 2; val r = e.cx + e.w / 2; val bot = e.cy + e.h / 2
+            if (e.kind == "incline") {
+                val len = hypot(e.w, e.h)
+                val n = PointF(e.h / len, -e.w / len)
+                val d = (b.cx - l) * n.x + (b.cy - t) * n.y
+                if (b.cx in l..r && b.cy < bot && d > -10f && d < b.h / 2 + 24f) return n
+                continue
+            }
+            if (turned) continue
+            val top = when (e.kind) {
+                "ground", "table" -> t + 2f
+                "pulley_t" -> t + min(e.w, e.h) * 0.17f * 2.6f
+                "block", "cart", "rod" -> t
+                else -> continue
+            }
+            if (b.cx in l..r && abs(b.cy + b.h / 2 - top) < 16f) return PointF(0f, -1f)
+        }
+        return if (turned) up else null
+    }
+
+    fun arrows(ctx: DrawCtx): List<Arrow> {
+        val b = ctx.doc.find(body) as? StampEl ?: return emptyList()
+        val out = ArrayList<Arrow>()
+        val half = b.h / 2
+        val len = half + 46f
+        out.add(Arrow(b.cx, b.cy, b.cx, b.cy + len, b.inner.ifBlank { "m" } + "\\vec{g}"))
+        var tx = 0f; var ty = 0f
+        for (s in ctx.doc.els) {
+            if (s !is StringEl || body !in s.ids) continue
+            val g = s.geometry(ctx) ?: continue
+            for (i in g.arrows.indices) if (g.owners[i] == body) {
+                val q = g.arrows[i]
+                val dx = q[2] - q[0]; val dy = q[3] - q[1]; val l = hypot(dx, dy)
+                if (l < 4f) continue
+                tx += dx / l; ty += dy / l
+                // если у нити уже показаны стрелки натяжения, не дублируем
+                if (s.tension.isBlank()) { val k = min(46f, l * 0.6f) / l; out.add(Arrow(q[0], q[1], q[0] + dx * k, q[1] + dy * k, "\\vec{T}")) }
+            }
+        }
+        val n = support(b, ctx) ?: if (ty > -0.3f) PointF(0f, -1f) else return out
+        out.add(Arrow(b.cx, b.cy, b.cx + n.x * len, b.cy + n.y * len, "\\vec{N}"))
+        if (friction) {
+            val ux = -n.y; val uy = n.x
+            // трение направлено против возможного движения: сумма натяжений и скатывающей силы вдоль опоры
+            val net = tx * ux + (ty + 1f) * uy
+            if (abs(net) > 0.05f) {
+                val k = -sign(net) * (b.w / 2 + 34f)
+                val sx = b.cx - n.x * (half - 3f); val sy = b.cy - n.y * (half - 3f)
+                out.add(Arrow(sx, sy, sx + ux * k, sy + uy * k, "\\vec{F}_{тр}"))
+            }
+        }
+        return out
+    }
+
+    override fun draw(g: Gfx, ctx: DrawCtx) {
+        for (a in arrows(ctx)) {
+            g.line(a.x1, a.y1, a.x2, a.y2, color, width); arrowHead(g, a.x1, a.y1, a.x2, a.y2, color, width)
+            val l = max(hypot(a.x2 - a.x1, a.y2 - a.y1), 1f)
+            val ux = (a.x2 - a.x1) / l; val uy = (a.y2 - a.y1) / l
+            val sz = labelSize(a.name, 15f)
+            val off = 8f + (abs(uy) * sz.x + abs(ux) * sz.y) / 2
+            // подпись сбоку от конца стрелки: справа у вертикальных, сверху у горизонтальных
+            var px = -uy; var py = ux
+            if (abs(uy) >= abs(ux)) { if (px < 0) { px = -px; py = -py } } else if (py > 0) { px = -px; py = -py }
+            label(g, a.name, a.x2 - ux * 6 + px * off, a.y2 - uy * 6 + py * off, 15f, color)
+        }
+    }
+
+    override fun bounds(ctx: DrawCtx): RectF {
+        val l = arrows(ctx)
+        if (l.isEmpty()) return RectF()
+        val r = RectF(l[0].x1, l[0].y1, l[0].x1, l[0].y1)
+        for (a in l) { r.union(a.x1, a.y1); r.union(a.x2, a.y2) }
+        r.inset(-46f, -30f)
+        return r
+    }
+
+    override fun hit(x: Float, y: Float, tol: Float, ctx: DrawCtx) = arrows(ctx).any { a ->
+        // у самого тела касание относится к телу
+        val mx = (a.x1 + a.x2) / 2; val my = (a.y1 + a.y2) / 2
+        Geo.segDist(x, y, mx, my, a.x2, a.y2) <= tol
+    }
+
+    override fun transform(m: Matrix) {}
+    override fun write(o: JSONObject) { o.put("b", body); o.put("fr", friction) }
+    override fun read(o: JSONObject) { body = o.optLong("b"); friction = o.optBoolean("fr") }
 }

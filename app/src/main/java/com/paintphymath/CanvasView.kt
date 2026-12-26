@@ -59,6 +59,8 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         fun toast(msg: String)
         fun onStylusDetected()
         fun onUiAction(action: Int)
+        /** Рамка выделения на экране (для панели действий у предмета). */
+        fun onSelectionRect(r: RectF?)
     }
 
     var host: Host? = null
@@ -101,14 +103,18 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     fun resetZoom() = zoomAround(1f / scale, width / 2f, height / 2f)
 
+    /** Сколько места сверху занимают панели. */
+    var insetTop = 0f
+
     fun fitAll(only: Collection<El>? = null) {
         val r = doc.contentBounds(dctx, only)
         if (r == null || width == 0) { scale = 1f; tx = width / 2f; ty = height / 2f; saveView(); invalidateCache(); return }
         r.inset(-40f, -40f)
-        val s = min(width / r.width(), height / r.height()).coerceIn(MIN_SCALE, 3f)
+        val h = max(height - insetTop, height * 0.4f)
+        val s = min(width / r.width(), h / r.height()).coerceIn(MIN_SCALE, 3f)
         scale = s
         tx = width / 2f - r.centerX() * s
-        ty = height / 2f - r.centerY() * s
+        ty = height - h / 2f - r.centerY() * s
         saveView()
         invalidateCache()
         host?.onStateChanged()
@@ -140,10 +146,10 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     fun setWidth(t: Tool, w: Float) { widths[t] = w; prefs.setPenWidth(t.name, w); host?.onStateChanged() }
 
     private fun defaultColor(t: Tool) = when (t) {
-        Tool.MARKER -> Color.rgb(253, 224, 71)
+        Tool.MARKER -> 0xFFFFEB9C.toInt()
         Tool.LASER -> Color.rgb(239, 68, 68)
         Tool.AXES -> Color.rgb(40, 40, 52)
-        else -> if (Paper.isDark(doc.paperColor)) Color.WHITE else Color.rgb(17, 24, 39)
+        else -> if (Paper.isDark(doc.paperColor)) Color.WHITE else Color.rgb(29, 27, 58)
     }
 
     private fun defaultWidth(t: Tool) = when (t) {
@@ -155,7 +161,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     /** 0 отрезок, 1 стрелка, 2 вектор, 3 пунктир, 4 прямая, 5 двусторонняя стрелка, 6 сила (стрелка с именем F₁, F₂…) */
     var lineMode = 0
-    /** 0 центр+радиус, 1 по диаметру, 2 эллипс, 3 по трём точкам */
+    /** 0 центр+радиус, 1 по диаметру, 2 эллипс, 3 по трём точкам, 4 дуга */
     var circleMode = 0
     var circleShowRadius = false
     /** 0 прямоугольник, 1 квадрат, 2 треугольник, 3 прямоугольный треугольник, 4 параллелограмм, 5 трапеция, 6 многоугольник, 7 правильный шестиугольник */
@@ -166,6 +172,9 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     /** 0 — лассо, 1 — рамка */
     var selectMode = 0
     var linkStyle = 0
+    /** Текст: 0 формула, 1 текст, 2 «Дано», 3 имена A, B…, 4 заметка */
+    var textMode = 0
+    private val arcTrace = ArrayList<PointF>()
     var stampKind = "block"
     /** Звенья нити, которую сейчас тянем. */
     val stringChain = ArrayList<Long>()
@@ -223,7 +232,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private var ghost: El? = null
     private var ghostHide: Long? = null
     private val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFF4F46E5.toInt(); strokeWidth = 1.5f
+        style = Paint.Style.STROKE; color = 0xFF2E2A8C.toInt(); strokeWidth = 1.5f
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(8f, 6f), 0f)
     }
     fun setGhost(e: El, hide: Long?) { ghost = e; ghostHide = hide; invalidateCache() }
@@ -278,7 +287,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         liveDrawn = s.n
     }
 
-    /** Новый элемент дорисовывается поверх готового кэша — без полной перерисовки холста. */
+    /** Новый элемент дорисовывается поверх готового кэша — без полной перерисовки листа. */
     private fun commitAppend(e: El) {
         val simple = e is StrokeEl || e is LineEl || e is CircleEl || e is PolyEl
         if (simple && cacheValid && cScale == scale && cTx == tx && cTy == ty && liveIds.isEmpty() && doc.els.lastOrNull() === e) {
@@ -402,7 +411,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private var lastButtons = 0
 
     private val colorCycle = intArrayOf(
-        Color.rgb(17, 24, 39), Color.rgb(37, 99, 235), Color.rgb(220, 38, 38), Color.rgb(22, 163, 74), Color.rgb(234, 88, 12), Color.rgb(124, 58, 237)
+        0xFF1D1B3A.toInt(), 0xFF2E2A8C.toInt(), 0xFFC2410C.toInt(), 0xFF15803D.toInt(), 0xFF0369A1.toInt(), 0xFFA16207.toInt()
     )
 
     fun performAction(a: Int, hold: Boolean) {
@@ -432,7 +441,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             Prefs.A_PASTE -> paste()
             Prefs.A_LOCK -> {
                 prefs.canvasLock = !prefs.canvasLock
-                host?.toast(if (prefs.canvasLock) "Холст заблокирован от касаний рукой" else "Холст снова двигается пальцами")
+                host?.toast(if (prefs.canvasLock) "Лист заблокирован от касаний рукой" else "Лист снова двигается пальцами")
                 host?.onStateChanged()
             }
             else -> host?.onUiAction(a)
@@ -458,7 +467,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private val uiText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f * resources.displayMetrics.density }
     private val dashEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
     private val screenGfx = CanvasGfx(Canvas())
-    private val accent = Color.rgb(79, 70, 229)
+    private val accent = Color.rgb(46, 42, 140)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -490,6 +499,8 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         drawLive(canvas, 1)
         drawWorldOverlays(canvas)
         drawScreenOverlays(canvas)
+        val sr = selRectScreen()
+        if (sr != lastSelRect) { lastSelRect = sr; post { host?.onSelectionRect(sr) } }
     }
 
     private fun drawLive(canvas: Canvas, layer: Int) {
@@ -531,7 +542,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         if (sb != null) {
             val r = RectF(sx(sb.left), sy(sb.top), sx(sb.right), sy(sb.bottom))
             r.inset(-6f, -6f)
-            uiFill.color = Color.argb(18, 79, 70, 229)
+            uiFill.color = Color.argb(18, 46, 42, 140)
             canvas.drawRoundRect(r, 8f, 8f, uiFill)
             uiStroke.color = accent; uiStroke.strokeWidth = 1.6f * d; uiStroke.pathEffect = dashEffect
             canvas.drawRoundRect(r, 8f, 8f, uiStroke)
@@ -564,7 +575,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 p.moveTo(sx(lasso[0].x), sy(lasso[0].y))
                 for (pt in lasso) p.lineTo(sx(pt.x), sy(pt.y))
             }
-            uiFill.color = Color.argb(22, 79, 70, 229); canvas.drawPath(p, uiFill)
+            uiFill.color = Color.argb(22, 46, 42, 140); canvas.drawPath(p, uiFill)
             uiStroke.color = accent; uiStroke.strokeWidth = 1.5f * d; uiStroke.pathEffect = dashEffect
             canvas.drawPath(p, uiStroke); uiStroke.pathEffect = null
         }
@@ -642,7 +653,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val L = rLen; val T = rThick
         uiFill.color = Color.argb(150, 235, 238, 250)
         canvas.drawRoundRect(-L / 2, -T / 2, L / 2, T / 2, 10 * d, 10 * d, uiFill)
-        uiStroke.color = Color.argb(200, 79, 70, 229); uiStroke.strokeWidth = 1.5f * d
+        uiStroke.color = Color.argb(200, 46, 42, 140); uiStroke.strokeWidth = 1.5f * d
         canvas.drawRoundRect(-L / 2, -T / 2, L / 2, T / 2, 10 * d, 10 * d, uiStroke)
         // деления в сантиметрах мира
         val cm = pxPerCm * scale
@@ -685,10 +696,10 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val oval = RectF(-R, -R, R, R)
         uiFill.color = Color.argb(140, 235, 238, 250)
         canvas.drawArc(oval, 180f, 180f, true, uiFill)
-        uiStroke.color = Color.argb(200, 79, 70, 229); uiStroke.strokeWidth = 1.5f * d
+        uiStroke.color = Color.argb(200, 46, 42, 140); uiStroke.strokeWidth = 1.5f * d
         canvas.drawArc(oval, 180f, 180f, true, uiStroke)
         val inner = R - 46 * d
-        uiStroke.color = Color.argb(90, 79, 70, 229)
+        uiStroke.color = Color.argb(90, 46, 42, 140)
         canvas.drawArc(RectF(-inner, -inner, inner, inner), 180f, 180f, false, uiStroke)
         uiStroke.color = Color.argb(220, 40, 40, 60); uiStroke.strokeWidth = 1f * d
         uiText.color = Color.argb(230, 40, 40, 60)
@@ -703,7 +714,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 val rr = R - 26 * d
                 canvas.drawText("$deg", c * rr, sn * rr + 4 * d, uiText)
                 val r2 = R - 39 * d
-                if (deg in 10..170) { uiText.color = Color.argb(150, 79, 70, 229); canvas.drawText("${180 - deg}", c * r2, sn * r2 + 4 * d, uiText); uiText.color = Color.argb(230, 40, 40, 60) }
+                if (deg in 10..170) { uiText.color = Color.argb(150, 46, 42, 140); canvas.drawText("${180 - deg}", c * r2, sn * r2 + 4 * d, uiText); uiText.color = Color.argb(230, 40, 40, 60) }
             }
         }
         uiFill.color = accent
@@ -1168,6 +1179,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         for (e in doc.els) {
             if (e is PointEl) used.add(e.name)
             if (e is PolyEl) e.names.split(',').forEach { used.add(it.trim()) }
+            if (e is TextEl) used.add(e.text.trim())
         }
         for (k in 0..9) for (c in 'A'..'Z') {
             val n = if (k == 0) "$c" else "${c}_$k"
@@ -1269,6 +1281,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             Tool.CIRCLE -> {
                 if (circleMode == 3) return
                 val s = snap(x, y); dragStart.set(s.x, s.y)
+                arcTrace.clear()
                 preview = CircleEl().also { it.cx = s.x; it.cy = s.y; it.rx = 0.1f; it.ry = 0.1f; it.color = colorOf(t); it.width = widthOf(t); it.showCenter = circleMode == 0 }
             }
             Tool.SHAPE -> {
@@ -1348,6 +1361,18 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                         c.rx = abs(e.x - dragStart.x) / 2; c.ry = abs(e.y - dragStart.y) / 2; c.showCenter = false
                         hud = "a = ${lenText(c.rx, c.cx, c.cy, e.x, e.y)}, b = ${lenText(c.ry, c.cx, c.cy, e.x, e.y)}"
                     }
+                    4 -> {
+                        // выгиб дуги повторяет путь пера; если вести прямо — небольшой выгиб вверх
+                        arcTrace.add(PointF(x, y))
+                        val a = dragStart
+                        val l = Geo.dist(a.x, a.y, e.x, e.y)
+                        if (l < 1f) return
+                        val nx = (e.y - a.y) / l; val ny = -(e.x - a.x) / l
+                        val dev = arcTrace.map { (it.x - a.x) * nx + (it.y - a.y) * ny }.maxByOrNull { abs(it) } ?: 0f
+                        val bulge = if (abs(dev) < l * 0.06f) l * 0.25f * (if (ny <= 0f) 1f else -1f) else dev.coerceIn(-l * 1.5f, l * 1.5f)
+                        c.setArc(a.x, a.y, (a.x + e.x) / 2 + nx * bulge, (a.y + e.y) / 2 + ny * bulge, e.x, e.y)
+                        hud = "r = ${lenText(c.rx, a.x, a.y, e.x, e.y)}   ∠ ${Expr.fmt(Math.toDegrees(abs(c.sweep).toDouble()), 1)}°"
+                    }
                 }
             }
             Tool.SHAPE -> {
@@ -1418,10 +1443,10 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 if (circleMode == 3) { circleTap(x, y); return }
                 val c = preview as? CircleEl
                 preview = null
-                if (c != null && max(c.rx, c.ry) * scale > 4f) {
+                if (c != null && max(c.rx, c.ry) * scale > 4f && (circleMode != 4 || c.isArc)) {
                     val (u, n) = unitAt(c.cx, c.cy, c.cx + c.rx, c.cy)
                     c.unit = u; c.unitName = n; c.showRadius = circleShowRadius && c.isCircle
-                    if (shapeFill) c.fill = El.withAlpha(c.color, 0.15f)
+                    if (shapeFill && !c.isArc) c.fill = El.withAlpha(c.color, 0.15f)
                     doc.add(c); commitAppend(c)
                 }
             }
@@ -1434,7 +1459,10 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                     doc.add(sh); commitAppend(sh)
                 }
             }
-            Tool.TEXT -> {
+            Tool.TEXT -> if (textMode == 3) {
+                val hit = hitTop(x, y, 12f / scale) { it is PointEl || it is PolyEl || it is LineEl || it is CircleEl || it is AngleEl || it is StampEl || it is TextEl }
+                if (hit != null) host?.requestEdit(hit) else host?.requestText(x, y, null)
+            } else {
                 val hit = hitTop(x, y, 10f / scale) { it is TextEl || it is TableEl }
                 when (hit) {
                     is TextEl -> host?.requestText(hit.x, hit.y, hit)
@@ -1457,7 +1485,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
                 val a = makeAxes(dragStart.x, dragStart.y, dragCur.x, dragCur.y)
                 preview = null
                 doc.add(a); contentChanged()
-                host?.toast("Оси созданы. «+» → График функции, чтобы построить на них")
+                host?.toast("Оси готовы. Графики — во вкладке «Матан»")
             }
             Tool.STAMP -> {
                 val s = makeStamp(dragStart.x, dragStart.y, dragCur.x, dragCur.y)
@@ -1488,7 +1516,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
 
     private fun makeLine(x1: Float, y1: Float, x2: Float, y2: Float) = LineEl().also {
         it.x1 = x1; it.y1 = y1; it.x2 = x2; it.y2 = y2
-        it.color = colorOf(Tool.LINE); it.width = widthOf(Tool.LINE)
+        it.color = if (lineMode == 6) Ui.FORCE else colorOf(Tool.LINE); it.width = widthOf(Tool.LINE)
         it.arrowEnd = lineMode == 1 || lineMode == 2 || lineMode == 5 || lineMode == 6
         it.arrowStart = lineMode == 5
         it.dash = lineMode == 3
@@ -1612,7 +1640,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     // ------------------------------------------------------------------ нить и готовые физические схемы
 
     private fun stringTap(x: Float, y: Float) {
-        val hit = hitTop(x, y, 16f / scale) { it !is LinkEl && it !is StringEl && it !is AxesEl && it !is PlotEl && it !is StrokeEl && it !is TextEl }
+        val hit = hitTop(x, y, 16f / scale) { it !is LinkEl && it !is StringEl && it !is ForcesEl && it !is AxesEl && it !is PlotEl && it !is StrokeEl && it !is TextEl }
         if (hit == null) {
             when {
                 stringChain.size >= 2 -> finishString()
@@ -1785,7 +1813,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
     private fun editHandles(e: El): List<PointF> = when (e) {
         is PolyEl -> List(e.count) { PointF(e.pts[it * 2], e.pts[it * 2 + 1]) }
         is LineEl -> listOf(PointF(e.x1, e.y1), PointF(e.x2, e.y2))
-        is CircleEl -> if (e.isCircle) listOf(PointF(e.cx + e.rx, e.cy)) else listOf(PointF(e.cx + e.rx, e.cy), PointF(e.cx, e.cy + e.ry))
+        is CircleEl -> if (e.isArc) listOf(e.arcPoint(0f), e.arcPoint(0.5f), e.arcPoint(1f)) else if (e.isCircle) listOf(PointF(e.cx + e.rx, e.cy)) else listOf(PointF(e.cx + e.rx, e.cy), PointF(e.cx, e.cy + e.ry))
         is AngleEl -> listOf(PointF(e.ax, e.ay), PointF(e.vx, e.vy), PointF(e.bx, e.by))
         is PointEl -> emptyList()
         else -> emptyList()
@@ -1795,7 +1823,11 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         when (e) {
             is PolyEl -> { e.pts[i * 2] = x; e.pts[i * 2 + 1] = y }
             is LineEl -> if (i == 0) { e.x1 = x; e.y1 = y } else { e.x2 = x; e.y2 = y }
-            is CircleEl -> if (e.isCircle) { val r = max(2f, Geo.dist(e.cx, e.cy, x, y)); e.rx = r; e.ry = r } else if (i == 0) e.rx = max(2f, abs(x - e.cx)) else e.ry = max(2f, abs(y - e.cy))
+            is CircleEl -> if (e.isArc) {
+                val p = Array(3) { k -> e.arcPoint(k / 2f) }
+                p[i] = PointF(x, y)
+                if (Geo.dist(p[0].x, p[0].y, p[2].x, p[2].y) > 2f) e.setArc(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y)
+            } else if (e.isCircle) { val r = max(2f, Geo.dist(e.cx, e.cy, x, y)); e.rx = r; e.ry = r } else if (i == 0) e.rx = max(2f, abs(x - e.cx)) else e.ry = max(2f, abs(y - e.cy))
             is AngleEl -> when (i) { 0 -> { e.ax = x; e.ay = y }; 1 -> { e.vx = x; e.vy = y }; else -> { e.bx = x; e.by = y } }
         }
         e.invalidateCache()
@@ -1995,11 +2027,11 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val arr = org.json.JSONArray()
         val ids = selection.map { it.id }.toSet()
         // связи между выделенными объектами копируются вместе с ними
-        val extra = doc.els.filter { (it is LinkEl && it.from in ids && it.to in ids || it is StringEl && it.ids.all { i -> i in ids }) && it.id !in ids }
+        val extra = doc.els.filter { (it is LinkEl && it.from in ids && it.to in ids || it is StringEl && it.ids.all { i -> i in ids } || it is ForcesEl && it.body in ids) && it.id !in ids }
         for (e in selection + extra) arr.put(e.toJson())
         clipboard = arr.toString()
         if (cut) deleteSelection()
-        host?.toast(if (cut) "Вырезано: ${arr.length()}" else "Скопировано: ${arr.length()} — можно вставить и в другой холст")
+        host?.toast(if (cut) "Вырезано: ${arr.length()}" else "Скопировано: ${arr.length()} — можно вставить и в другой лист")
         host?.onStateChanged()
     }
 
@@ -2019,6 +2051,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             if (e is PlotEl) map[e.axesId]?.let { e.axesId = it }
             if (e is LinkEl) { map[e.from]?.let { e.from = it }; map[e.to]?.let { e.to = it } }
             if (e is StringEl) e.ids = e.ids.map { map[it] ?: it }.toLongArray()
+            if (e is ForcesEl) e.body = map[e.body] ?: e.body
             if (e.movable) e.transform(m)
         }
         doc.add(copies)
@@ -2041,7 +2074,9 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         val map = HashMap<Long, Long>()
         val copies = ArrayList<El>()
         val m = Matrix().apply { setTranslate(30f / scale, 30f / scale) }
-        for (e in selection) {
+        val ids = selection.map { it.id }.toSet()
+        val extra = doc.els.filter { it.id !in ids && (it is LinkEl && it.from in ids && it.to in ids || it is StringEl && it.ids.all { i -> i in ids } || it is ForcesEl && it.body in ids) }
+        for (e in selection + extra) {
             val c = e.copy(true)
             map[e.id] = c.id
             copies.add(c)
@@ -2050,6 +2085,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             if (c is PlotEl) map[c.axesId]?.let { c.axesId = it }
             if (c is LinkEl) { map[c.from]?.let { c.from = it }; map[c.to]?.let { c.to = it } }
             if (c is StringEl) c.ids = c.ids.map { map[it] ?: it }.toLongArray()
+            if (c is ForcesEl) c.body = map[c.body] ?: c.body
             if (c.movable) c.transform(m)
         }
         doc.add(copies)
@@ -2085,6 +2121,66 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         contentChanged()
     }
 
+    /** Изменить размер выделенного относительно его центра. */
+    fun scaleSelection(k: Float) {
+        val b = selBounds() ?: return
+        val m = Matrix().apply { setScale(k, k, b.centerX(), b.centerY()) }
+        val list = selection.filter { it.movable }
+        if (list.isEmpty()) return
+        doc.modify(list) { for (e in list) { e.transform(m); e.invalidateCache() } }
+        contentChanged()
+    }
+
+    private fun selectedBodies() = selection.filterIsInstance<StampEl>().filter { it.kind in Stamps.MASSES }
+
+    /** 0 — силы не показаны, 1 — тяжесть, опора, натяжение, 2 — ещё и трение. */
+    fun forcesState(): Int {
+        val id = selectedBodies().firstOrNull()?.id ?: return 0
+        val f = doc.els.firstOrNull { it is ForcesEl && it.body == id } as? ForcesEl ?: return 0
+        return if (f.friction) 2 else 1
+    }
+
+    /** Силы на телах по кругу: нет → mg, N, T → с трением → нет. */
+    fun cycleForces() {
+        val bodies = selectedBodies()
+        if (bodies.isEmpty()) return
+        val next = (forcesState() + 1) % 3
+        val keep = selection.toList()
+        val tx = doc.begin()
+        for (b in bodies) {
+            val f = doc.els.firstOrNull { it is ForcesEl && it.body == b.id } as? ForcesEl
+            when {
+                next == 0 -> if (f != null) { tx.touch(f); doc.els.remove(f) }
+                f == null -> { val n = ForcesEl().also { it.body = b.id; it.friction = next == 2 }; doc.els.add(n); tx.added(n) }
+                else -> { tx.touch(f); f.friction = next == 2 }
+            }
+        }
+        tx.commit()
+        selection.clear(); selection.addAll(keep.filter { k -> doc.els.any { it === k } })
+        contentChanged()
+    }
+
+    /** «Нить» у выделенных тел: несколько — связать сразу, одно — начать нить от него. */
+    fun stringFromSelection() {
+        val ids = selection.filter { it is StampEl || it is CircleEl || it is PolyEl || it is PointEl }.sortedBy { it.bounds(dctx).centerX() }.map { it.id }
+        if (ids.size >= 2) {
+            doc.add(StringEl().also { it.ids = ids.toLongArray(); it.tension = stringTension }); contentChanged()
+        } else if (ids.size == 1) {
+            tool = Tool.STRING
+            stringChain.add(ids[0])
+            host?.toast("Коснитесь следующего тела")
+            host?.onStateChanged()
+        }
+    }
+
+    /** Рамка выделения на экране; null — нечего показывать или идёт работа пером. */
+    private fun selRectScreen(): RectF? {
+        if (selOp != 0 || navigating || activeTool != Tool.SELECT) return null
+        val b = selBounds() ?: return null
+        return RectF(sx(b.left), sy(b.top), sx(b.right), sy(b.bottom))
+    }
+    private var lastSelRect: RectF? = null
+
     fun reorderSelection(front: Boolean) {
         if (selection.isEmpty()) return
         doc.reorder(selection.toList(), front)
@@ -2113,7 +2209,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
         handler.removeCallbacksAndMessages(null)
     }
 
-    /** Миниатюра документа для списка холстов. */
+    /** Миниатюра документа для списка листов. */
     fun thumbnail(): Bitmap? {
         return try {
             val bmp = Exporter.png(doc, null, 1f, true, false)
@@ -2164,7 +2260,7 @@ class CanvasView(ctx: Context, val prefs: Prefs) : View(ctx) {
             }
         }
 
-        /** Буфер объектов общий для всех холстов. */
+        /** Буфер объектов общий для всех листов. */
         var clipboard: String? = null
         const val MIN_SCALE = 0.08f
         const val MAX_SCALE = 12f
